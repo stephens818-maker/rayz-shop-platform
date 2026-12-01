@@ -912,6 +912,18 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-01: checkout hang, card status, and the clock
+
+New migration `core_0169_close_test_tickets`. Next is `core_0170`. `core_0167` and `core_0168` are left as they ran. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added.
+
+Send to checkout was opening the ticket on one connection and then reading the menu, the shop, and the tax rates on a second. On Vercel that second connection never started, because the pool had one slot and the transaction was holding it, so the page sat until the function was killed. Those reads now use the same transaction. Through the Neon pooler a warm instance may hold four connections, and a statement is cancelled after 15 seconds.
+
+Checkout, the customer screen, setup, and payouts now share one answer for whether a shop can take a card. A `sim_acct_` account counts only while this server has no Stripe keys. With Stripe configured, that stand-in is not "Taking card payments".
+
+Clicking a staff name on the calendar opens their clock (Clock in, Out to lunch, In from lunch, Clock out) on any day, not only today. A person who is not clocked in is labeled that once. A shift that is still open counts on the timesheet day through now, and the period total is at least the sum of those days, so a running day is not left at 0.01 h.
+
+`core_0169` closes visits `NRGY5PC3KJ` and `FUTNO0TIP`, and open sale number 14866, only when the ticket has no payments. An open ticket is voided the same way the desk voids one. A ticket that already took a payment is left alone.
+
 ### 2026-11-21: no placeholder barbers at Dubuque
 
 New migration `core_0168_remove_dubuque_placeholders`. Next is `core_0169`. `core_0167` is left as it ran. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added.

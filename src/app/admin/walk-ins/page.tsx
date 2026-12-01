@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, services, staffSchedules } from "@/db/schema";
+import { appointments, services, shops, staffSchedules } from "@/db/schema";
 import { Empty, PageHeader } from "@/components/ui";
 import { localMinutesOf, todayLocal, weekdayOf } from "@/lib/time";
 import { can, guardPage, workingShopId } from "@/server/auth/staff";
@@ -10,6 +10,7 @@ import { estimateWait, waitlistForShop } from "@/server/booking";
 import { briefsFor } from "@/server/client-notes";
 import { clientPolicy } from "@/server/client-privacy";
 import { shopBarbers, shopCatalog } from "@/server/catalog";
+import { liveClock } from "@/server/clock-live";
 import { entryFields } from "@/server/client-entry";
 import { WalkIns } from "./walk-ins";
 
@@ -23,7 +24,13 @@ export default async function WalkInsPage({ searchParams }: { searchParams: Prom
   const now = new Date();
   const today = todayLocal(now);
   const nowMin = localMinutesOf(now);
-  const [catalog, barbers, waitlist, policy] = await Promise.all([shopCatalog(shopId), shopBarbers(shopId), waitlistForShop(shopId), clientPolicy(ctx)]);
+  const [catalog, barbers, waitlist, policy, [shopClock]] = await Promise.all([
+    shopCatalog(shopId),
+    shopBarbers(shopId),
+    waitlistForShop(shopId),
+    clientPolicy(ctx),
+    db.select({ timeClock: shops.timeClock }).from(shops).where(eq(shops.id, shopId)),
+  ]);
   const ids = barbers.map((b) => b.id);
   const [scheds, current, svcNames] = await Promise.all([
     ids.length ? db.select().from(staffSchedules).where(and(inArray(staffSchedules.staffId, ids), eq(staffSchedules.weekday, weekdayOf(today)))) : [],
@@ -42,6 +49,7 @@ export default async function WalkInsPage({ searchParams }: { searchParams: Prom
       : [],
     waitlist.length ? db.select({ id: services.id, name: services.name }).from(services).where(inArray(services.id, waitlist.map((w) => w.serviceId!).filter(Boolean))) : [],
   ]);
+  const clock = ids.length ? await liveClock({ id: shopId, timeClock: shopClock?.timeClock }, today, ids, now) : null;
   const board = barbers
     .map((b) => {
       const here = scheds.filter((s) => s.staffId === b.id && s.shopId === shopId);
@@ -50,13 +58,14 @@ export default async function WalkInsPage({ searchParams }: { searchParams: Prom
       const mine = current.filter((c) => c.staffId === b.id).sort((a, z) => a.startsAt.getTime() - z.startsAt.getTime());
       const busyNow = mine.find((m) => m.startsAt <= now);
       const nextAt = mine.find((m) => m.startsAt > now)?.startsAt ?? null;
+      const notIn = clock?.days.get(b.id)?.status === "not_in";
       const state: "free" | "busy" | "off" = !working ? "off" : busyNow ? "busy" : "free";
       return {
         id: b.id,
         label: b.displayName,
         color: b.color,
         state: elsewhere && !working ? ("off" as const) : state,
-        note: elsewhere && !working ? "At another shop" : busyNow ? `Busy until ${busyNow.endsAt.toISOString()}` : nextAt ? `Next appt ${nextAt.toISOString()}` : working ? "Open" : "Not working now",
+        note: notIn ? "Not clocked in" : elsewhere && !working ? "At another shop" : busyNow ? `Busy until ${busyNow.endsAt.toISOString()}` : nextAt ? `Next appt ${nextAt.toISOString()}` : working ? "Open" : "Not working now",
         until: busyNow?.endsAt.toISOString() ?? nextAt?.toISOString() ?? null,
         untilKind: busyNow ? ("busy" as const) : nextAt ? ("next" as const) : null,
       };

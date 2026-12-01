@@ -5,7 +5,7 @@ import { appointments, checkoutHandoffs, customers, saleTipShares, sales, shops,
 import { feeDisclosure, feeLabel, type CardFeeConfig } from "@/domain/checkout";
 import { perBarberTipProblem } from "@/domain/combined-checkout";
 import { maskEmail, maskPhone } from "@/domain/client-privacy";
-import { receiptBranding, takesCards } from "@/domain/connect";
+import { cardsReady, receiptBranding } from "@/domain/connect";
 import { shopReceiptTaxLines } from "@/domain/receipt-tax";
 import {
   BrandHandoff,
@@ -31,7 +31,7 @@ import { loadStaffAccess, staffWithAccessTo } from "./auth/access";
 import { CheckoutLineInput, TenderInput, finalizeSale, priceCart } from "./checkout";
 import { assertPromptsAnswered } from "./checkout-prompts";
 import { AppError, forbidden, notFound } from "./errors";
-import { settlementAccount } from "./payments/connect";
+import { connectMode, settlementAccount } from "./payments/connect";
 import { TEST_CARDS, inspectPaymentMethod, paymentsMode, stripe, terminal } from "./payments/processor";
 import { brandColumn } from "./brand-sync/settings";
 import { deliverReceipt, isOptedOut } from "./receipts";
@@ -291,7 +291,7 @@ export async function handoffView(id: string): Promise<HandoffView> {
       .where(and(eq(terminalReaders.shopId, shop.id), eq(terminalReaders.active, true), isNotNull(terminalReaders.stripeReaderId)))
       .orderBy(asc(terminalReaders.createdAt)),
   ]);
-  const cards = takesCards(shop.paymentsMode, account);
+  const cards = cardsReady(shop.paymentsMode, account, connectMode() === "stripe");
   const tipCents = r.tipCents ?? 0;
   const paid = r.status === "paid";
   const base = { saleId: r.saleId, ...finalizeFields(d), tipCents };

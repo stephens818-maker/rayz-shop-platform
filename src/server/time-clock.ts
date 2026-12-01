@@ -1158,11 +1158,15 @@ export interface TimesheetView {
   edits: { at: string; by: string | null; action: string; reason: string; before: unknown; after: unknown }[];
 }
 
+/** A shift still open counts on the timesheet through now, until it is old enough to be a forgotten clock-out. */
+const OPEN_SHIFT_MS = 24 * 3600_000;
+
 /** Shifts with their paid time, breaks and the flags on their punches. */
-function shiftViews(shifts: Shift[], punches: Map<string, PunchRow>, rulesAt: (shopId: string) => ClockRules, sched: Map<string, ScheduleRow[]>): ShiftView[] {
+function shiftViews(shifts: Shift[], punches: Map<string, PunchRow>, rulesAt: (shopId: string) => ClockRules, sched: Map<string, ScheduleRow[]>, now = new Date()): ShiftView[] {
   return shifts.map((s) => {
     const rules = rulesAt(s.shopId);
-    const w = s.end ? shiftWork(s, rules) : null;
+    const running = !s.end && now.getTime() - s.start.getTime() <= OPEN_SHIFT_MS && now > s.start;
+    const w = s.end || running ? shiftWork(s, rules, s.end ?? now) : null;
     const date = localDateOf(s.start);
     const ins = punches.get(s.inId);
     const outs = s.outId ? punches.get(s.outId) : undefined;
@@ -1210,7 +1214,9 @@ export async function timesheetView(staffId: string, periodStart: LocalDate, sho
   const working = onTheClock(shifts, byId, new Date());
   const inPeriod = (d: LocalDate) => d >= period.start && d <= period.end;
   const periodShifts = shifts.filter((s) => inPeriod(localDateOf(s.start)));
-  const views = shiftViews(periodShifts, byId, await clockRulesAt([...new Set(periodShifts.map((x) => x.shopId))]), sched);
+  const now = new Date();
+  const rulesAt = await clockRulesAt([...new Set(periodShifts.map((x) => x.shopId))]);
+  const views = shiftViews(periodShifts, byId, rulesAt, sched, now);
   const overlapping = shifts.filter((s) => inPeriod(localDateOf(s.start)) || (s.end && inPeriod(localDateOf(new Date(s.end.getTime() - 1)))));
   const owned = new Set<string>([
     ...overlapping.flatMap((s) => [s.inId, s.outId, ...s.breaks.flatMap((b) => [b.startId, b.endId])].filter((x): x is string => !!x)),
@@ -1226,6 +1232,18 @@ export async function timesheetView(staffId: string, periodStart: LocalDate, sho
       if (e.kind === "worked") v.worked += part.minutes;
       else v.other += part.minutes;
       dayMinutes.set(k, v);
+    }
+  }
+  for (const s of periodShifts) {
+    if (s.end || now.getTime() - s.start.getTime() > OPEN_SHIFT_MS || now <= s.start) continue;
+    for (const seg of shiftWork(s, rulesAt(s.shopId), now).segments) {
+      for (const part of splitByLocalDay({ startsAt: seg.start, endsAt: seg.end })) {
+        if (!inPeriod(part.date)) continue;
+        const k = `${s.shopId}|${part.date}`;
+        const v = dayMinutes.get(k) ?? { worked: 0, other: 0 };
+        v.worked += part.minutes;
+        dayMinutes.set(k, v);
+      }
     }
   }
   const shopSet = new Set<string>([...views.map((v) => v.shopId), ...[...dayMinutes.keys()].map((k) => k.split("|")[0]), ...sheets.map((s) => s.shopId)]);
@@ -1253,17 +1271,18 @@ export async function timesheetView(staffId: string, periodStart: LocalDate, sho
       });
     }
     const here = mySlices.filter((s) => s.shopId === shopId && s.periodStart === period.start);
-    const weeks = [...new Set(here.map((s) => s.weekStart))].sort().map((w) => {
+    const weeks = [...new Set([...here.map((s) => s.weekStart), ...days.filter((d) => d.workedCenti).map((d) => weekStartOf(d.date))])].sort().map((w) => {
       const ws = here.filter((s) => s.weekStart === w);
+      const inWeek = days.filter((d) => d.date >= w && d.date <= addDays(w, 6));
       return {
         weekStart: w,
-        workedCenti: ws.reduce((a, s) => a + s.worked, 0),
+        workedCenti: Math.max(ws.reduce((a, s) => a + s.worked, 0), inWeek.reduce((a, d) => a + d.workedCenti, 0)),
         otCenti: ws.reduce((a, s) => a + s.ot, 0),
-        scheduledMin: days.filter((d) => d.date >= w && d.date <= addDays(w, 6)).reduce((a, d) => a + d.scheduledMin, 0),
+        scheduledMin: inWeek.reduce((a, d) => a + d.scheduledMin, 0),
       };
     });
     const shopShifts = views.filter((v) => v.shopId === shopId);
-    const worked = here.reduce((a, s) => a + s.worked, 0);
+    const worked = Math.max(here.reduce((a, s) => a + s.worked, 0), days.reduce((a, d) => a + d.workedCenti, 0));
     const ot = here.reduce((a, s) => a + s.ot, 0);
     const sheet = sheets.find((s) => s.shopId === shopId);
     const lock = locks.find((l) => l.shopId === shopId);

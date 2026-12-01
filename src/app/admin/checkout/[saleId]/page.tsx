@@ -26,7 +26,7 @@ import {
   terminal,
 } from "@/server/payments/processor";
 import { connectMode, settlementAccount } from "@/server/payments/connect";
-import { takesCards } from "@/domain/connect";
+import { cardsReady } from "@/domain/connect";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { terminalReaders } from "@/db/schema";
@@ -155,7 +155,7 @@ export default async function CheckoutPage({
   );
   const coupons = await ticketCoupons(c.sale);
   const ownerAccount = c.shop.paymentsMode === "entity";
-  const cards = takesCards(c.shop.paymentsMode, account) && !(connectMode() === "stripe" && !!account?.simulated);
+  const cards = cardsReady(c.shop.paymentsMode, account, connectMode() === "stripe");
   const noCards = cards
     ? null
     : c.shop.paymentsMode === "cash_only"

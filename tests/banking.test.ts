@@ -14,6 +14,8 @@ import {
   receiptBranding,
   statementDescriptorProblem,
   summarizePayout,
+  cardsReady,
+  shownAccountState,
   takesCards,
 } from "@/domain/connect";
 import { LocationDraft, draftDefaults } from "@/domain/location-draft";
@@ -40,6 +42,16 @@ describe("payments mode", () => {
     expect(takesCards("connected", flags({ chargesEnabled: true, detailsSubmitted: true }))).toBe(true);
     expect(takesCards("connected", { ...enabled, deauthorizedAt: new Date() })).toBe(false);
     expect(takesCards("cash_only", enabled)).toBe(false);
+  });
+
+  it("a simulated account and a live Stripe server are not taking cards, on checkout and on setup", () => {
+    const sim = { ...enabled, simulated: true };
+    expect(cardsReady("connected", sim, false)).toBe(true);
+    expect(shownAccountState(sim, false)).toBe("enabled");
+    expect(cardsReady("connected", sim, true)).toBe(false);
+    expect(shownAccountState(sim, true)).toBe("onboarding");
+    expect(cardsReady("connected", enabled, true)).toBe(true);
+    expect(shownAccountState(enabled, true)).toBe("enabled");
   });
 
   it("the go-live step waits for charges_enabled on the shop's own account, not for payouts", () => {

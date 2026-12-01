@@ -149,7 +149,7 @@ export async function openSaleForAppointment(
     return (await tx.query.sales.findFirst({ where: eq(sales.id, shared) }))!;
   if (["cancelled", "no_show"].includes(appt.status))
     throw new AppError("conflict", `Appointment is ${appt.status}`);
-  await assertOpenForSales(appt.shopId);
+  await assertOpenForSales(appt.shopId, tx);
   const [sale] = await tx
     .insert(sales)
     .values({
@@ -177,8 +177,8 @@ export async function openSaleForAppointment(
   return sale;
 }
 
-async function assertOpenForSales(shopId: string) {
-  const shop = await db.query.shops.findFirst({
+async function assertOpenForSales(shopId: string, tx: DBorTx = db) {
+  const shop = await tx.query.shops.findFirst({
     where: eq(shops.id, shopId),
     columns: { status: true },
   });
@@ -210,13 +210,13 @@ export async function openBlankSale(
 }
 
 /** Tax and credit card fee for a shop right now, the same numbers checkout uses. */
-async function ratesForShop(shop: Shop, channel: FeeChannel) {
-  const feePolicy = await shopFeePolicy(shop.id);
+async function ratesForShop(shop: Shop, channel: FeeChannel, tx: DBorTx = db) {
+  const feePolicy = await shopFeePolicy(shop.id, tx);
   const { getCardFeeRate, getSalesTaxRate } = await import("./fee-tax-rates");
   const at = new Date();
-  const [datedRate, datedTax] = await Promise.all([getCardFeeRate(shop.id, at), getSalesTaxRate(shop.id, at)]);
+  const [datedRate, datedTax] = await Promise.all([getCardFeeRate(shop.id, at, tx), getSalesTaxRate(shop.id, at, tx)]);
   const policyForFee = datedRate == null ? feePolicy.policy : { ...feePolicy.policy, rate: datedRate };
-  const config = pricingConfig(shop, await loyaltyConfigAt(shop.id), feeConfigFor(policyForFee, feePolicy.state, channel));
+  const config = pricingConfig(shop, await loyaltyConfigAt(shop.id, tx), feeConfigFor(policyForFee, feePolicy.state, channel));
   config.taxRates = { serviceRate: datedTax.serviceRate, productRate: datedTax.productRate };
   return config;
 }
@@ -234,8 +234,8 @@ function openedRates(pricing: unknown): { taxRates: { serviceRate: number; produ
 
 /** Remember the shop's tax and credit card fee on the open ticket so a later settings change doesn't reprice it. */
 async function stampOpenedRates(saleId: string, shopId: string, tx: DBorTx) {
-  const shop = await getShop(shopId);
-  const config = await ratesForShop(shop, "pos");
+  const shop = await getShop(shopId, tx);
+  const config = await ratesForShop(shop, "pos", tx);
   const pricing = { openedRates: { taxRates: config.taxRates, cardFee: config.cardFee } };
   await tx.update(sales).set({ pricing }).where(eq(sales.id, saleId));
   return pricing;

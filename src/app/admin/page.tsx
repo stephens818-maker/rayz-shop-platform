@@ -299,7 +299,7 @@ export default async function Dashboard({
           ? `On break since ${at}`
           : d.status === "out"
             ? `Clocked out ${at}`
-            : "Not in yet";
+            : "Not clocked in";
     const flag =
       d.overdueMin !== null
         ? `${d.overdueMin}m past start`

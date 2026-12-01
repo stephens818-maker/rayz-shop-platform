@@ -16,16 +16,28 @@ export function databaseUrl(): string {
   return url;
 }
 
-function create(): DB {
-  const client = postgres(databaseUrl(), {
-    // One connection per warm Vercel instance, so a checkout must not hold it while waiting on Stripe.
-    max: process.env.VERCEL ? 1 : 10,
-    prepare: !/pooler|pgbouncer/.test(databaseUrl()),
+/**
+ * Pool size and timeouts. A statement that runs too long is cancelled, and an idle connection is
+ * dropped, so one stuck checkout cannot hold the only slot until the function times out.
+ * postgres.js takes connect_timeout, idle_timeout and max_lifetime in seconds, and the connection
+ * parameters (lock_timeout, statement_timeout) in milliseconds.
+ */
+export function poolOptions(url: string, vercel = !!process.env.VERCEL) {
+  const pooled = /pooler|pgbouncer/.test(url);
+  return {
+    // Through the pooler a warm instance can use a few connections. A direct Neon socket stays at one.
+    max: vercel ? (pooled ? 4 : 1) : 10,
+    connect_timeout: 10,
+    idle_timeout: 20,
+    max_lifetime: 60 * 30,
+    prepare: !pooled,
     onnotice: () => {},
-    // A lock wait fails in 5 seconds instead of sitting until the function times out.
-    // postgres.js takes this in milliseconds (the driver's ConnectionParameters type).
-    connection: { lock_timeout: 5_000 },
-  });
+    connection: { lock_timeout: 5_000, statement_timeout: 15_000 },
+  };
+}
+
+function create(): DB {
+  const client = postgres(databaseUrl(), poolOptions(databaseUrl()));
   globalForDb.__rayzSql = client;
   return drizzle(client, { schema });
 }

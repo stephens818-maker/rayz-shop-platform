@@ -716,7 +716,7 @@ export function DayCalendar({
                   nowMin={nowMin}
                   hideCancelled={hideCancelled}
                   clocked={clocked}
-                  canClock={canManage.clock && (canManage.clockOthers || col.id === meId) && data.date === today}
+                  canClock={canManage.clock && (canManage.clockOthers || col.id === meId)}
                   selectedId={panel?.kind === "appt" ? panel.appt.id : null}
                   readOnly={othersReadOnly && col.id !== meId}
                   onAppt={(appt) => setPanel({ kind: "appt", col, appt })}
@@ -855,6 +855,7 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
     <div className="relative min-w-0">
       <button
         type="button"
+        data-testid="staff-clock"
         className="max-w-full truncate text-left text-sm font-semibold underline-offset-2 hover:underline"
         onClick={() => {
           const next = !open;
@@ -865,7 +866,7 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
         {label}
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-56 space-y-2 rounded-lg bg-white p-3 text-left shadow-lg ring-1 ring-zinc-200" data-testid="column-clock">
+        <div className="absolute left-0 top-full z-40 mt-1 w-56 space-y-2 rounded-lg bg-white p-3 text-left shadow-lg ring-1 ring-zinc-200" data-testid="column-clock">
           <div className="text-xs text-zinc-600">
             {status?.state === "working" && status.since
               ? `Clocked in since ${formatTime(status.since)}`
@@ -1026,7 +1027,7 @@ function Column({
     <div className="min-w-0 flex-1 border-r border-zinc-100 last:border-r-0" data-cal-col={col.id}>
       <div
         className={cx(
-          "sticky top-0 z-10 flex flex-col justify-center gap-0.5 border-b border-zinc-200 bg-white px-2",
+          "sticky top-0 z-30 flex flex-col justify-center gap-0.5 border-b border-zinc-200 bg-white px-2",
           clocked ? "h-16" : "h-11",
         )}
       >
@@ -1191,7 +1192,7 @@ function Column({
                 ⏱
               </span>
             )}
-            {blockLabel(b)}
+            {b.clock?.kind === "not_in" ? "Not clocked in" : blockLabel(b)}
             {b.clock?.open && (
               <span className="ml-1 font-normal opacity-70">
                 {b.clock.kind === "not_in"
@@ -1448,7 +1449,7 @@ function ClockLine({ clock }: { clock: CalClock }) {
         : "No punches"
       : s === "in" && clock.elsewhere
         ? `Clocked in at ${clock.elsewhere.shop ?? "another shop"}`
-        : `${LIVE_STATUS_LABEL[s]}${clock.sinceMin !== null && s !== "not_in" ? ` ${s === "break" ? "since " : ""}${label(clock.sinceMin)}` : ""}`;
+        : `${s === "not_in" ? "Not clocked in" : LIVE_STATUS_LABEL[s]}${clock.sinceMin !== null && s !== "not_in" ? ` ${s === "break" ? "since " : ""}${label(clock.sinceMin)}` : ""}`;
   const tone =
     s === "in"
       ? "bg-emerald-100 text-emerald-800 ring-emerald-300"
