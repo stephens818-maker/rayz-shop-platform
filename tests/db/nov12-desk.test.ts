@@ -184,7 +184,7 @@ describe("shop login", () => {
     const state = await actions.columnClockAction({ staffId: michelle.id, shopId: shop.id });
     expect(state.ok).toBe(true);
     if (!state.ok || !state.data.next.length) throw new Error("no punch available");
-    const punch = await actions.columnPunchAction({ staffId: michelle.id, shopId: shop.id, type: state.data.next[0], desk: pin });
+    const punch = await actions.columnPunchAction({ staffId: michelle.id, shopId: shop.id, type: state.data.next[0], staffPin: "1357", desk: pin });
     expect(punch.ok).toBe(true);
     const [punched] = await m.db.db
       .select()

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
+  Badge,
   Button,
   Card,
   CardHeader,
@@ -10,6 +11,8 @@ import {
   Select,
   cx,
 } from "@/components/ui";
+import { deskPin } from "@/components/desk-pin";
+import { columnPunchAction } from "../calendar/actions";
 import { CelebrationModal } from "@/components/celebration";
 import { useAction } from "@/components/use-action";
 import {
@@ -287,6 +290,7 @@ export function ClockPanel({
   const [done, setDone] = useState<Done | null>(null);
   const [welcome, setWelcome] = useState<Welcome | null>(null);
   const [step, setStep] = useState<string | null>(null);
+  const [pin, setPin] = useState("");
   const [tips, setTips] = useState("");
   const [attest, setAttest] = useState(false);
   const [tipNote, setTipNote] = useState<{ tone: "green" | "amber"; text: string } | null>(null);
@@ -320,6 +324,7 @@ export function ClockPanel({
         ...(proof?.shopId === shopId ? { proof: { qr: proof.qr, tag: proof.tag } } : {}),
         ...planOf(type, breakReasonId, planned),
         cashTips: declaring ? { cents: tipCents, attest } : null,
+        pin,
         nonce: freshNonce(),
       });
       if (!r.ok) return setError(r.error);
@@ -331,6 +336,7 @@ export function ClockPanel({
       else if (r.data.cashTips?.error) setTipNote({ tone: "amber", text: `Your cash tips weren't declared: ${r.data.cashTips.error} You can declare them on My tips.` });
       setTips("");
       setAttest(false);
+      setPin("");
       setDone(r.data);
       setWelcome(r.data.welcome ?? null);
       const at = typeof r.data.at === "string" ? r.data.at : r.data.at.toISOString();
@@ -421,10 +427,14 @@ export function ClockPanel({
           </label>
         </fieldset>
       )}
-      {!canPunchHere && (
+      <label className="block text-sm">
+        <span className="mb-1 block text-xs text-zinc-500">Your PIN</span>
+        <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} aria-label="Your PIN" className="w-32" data-testid="clock-pin" />
+      </label>
+      {!canPunchHere && pin.length < 4 && (
         <Notice>
           {shopId
-            ? "This phone can't clock you in by itself. Use the front-desk clock and your PIN, or scan the QR code on that clock."
+            ? "Enter your PIN to clock in. It says who punched, here or on the front-desk clock."
             : "Pick the shop you're working at."}
         </Notice>
       )}
@@ -434,7 +444,7 @@ export function ClockPanel({
             key={t}
             variant={BUTTON_TONE[t]}
             className={cx("h-14 text-base", view.next.length === 1 && "col-span-2")}
-            disabled={pending || !shopId || !canPunchHere}
+            disabled={pending || !shopId || pin.length < 4}
             onClick={() => go(t)}
           >
             {PUNCH_LABEL[t]}
@@ -861,6 +871,71 @@ export function ClockQr() {
         {qr ? <div className="h-48 w-48" data-testid="clock-qr" dangerouslySetInnerHTML={{ __html: qr.svg }} /> : <div className="h-48 w-48 animate-pulse rounded bg-zinc-100" />}
       </div>
       {error && <p className="px-4 pb-4 text-xs text-red-600">{error}</p>}
+    </Card>
+  );
+}
+
+export type TeamRow = {
+  staffId: string;
+  label: string;
+  shopId: string;
+  shop: string;
+  status: "in" | "break" | "out" | "not_in" | null;
+  since: string | null;
+  elsewhere: boolean;
+};
+
+const TEAM_STATUS: Record<NonNullable<TeamRow["status"]>, string> = { in: "Clocked in", break: "On break", out: "Clocked out", not_in: "Not clocked in" };
+const teamNext = (status: TeamRow["status"]): PunchType[] => (status === "in" ? ["break_start", "out"] : status === "break" ? ["break_end", "out"] : ["in"]);
+
+/** Who is clocked in at the shops this person can see, and a punch that takes that person's PIN. */
+export function TeamClock({ rows, canPunch }: { rows: TeamRow[]; canPunch: boolean }) {
+  const [pin, setPin] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [live, setLive] = useState<Record<string, TeamRow["status"]>>({});
+  const [pending, start] = useTransition();
+  const punch = (row: TeamRow, type: PunchType) =>
+    start(async () => {
+      setError(null);
+      const staffPin = pin[row.staffId] ?? "";
+      const r = await columnPunchAction({ staffId: row.staffId, shopId: row.shopId, type, staffPin, desk: deskPin() });
+      if (!r.ok) return setError(`${row.label}: ${r.error}`);
+      setPin((p) => ({ ...p, [row.staffId]: "" }));
+      setLive((s) => ({ ...s, [row.staffId]: r.data.state === "working" ? "in" : r.data.state === "on_break" ? "break" : "out" }));
+    });
+  return (
+    <Card data-testid="team-clock">
+      <CardHeader title="Team" subtitle="Who is clocked in. Clocking someone in takes their PIN, so the punch is theirs." />
+      {rows.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-zinc-500">No one is on the team at these shops yet.</p>
+      ) : (
+        <ul className="divide-y divide-zinc-100">
+          {rows.map((row) => {
+            const status = live[row.staffId] ?? row.status;
+            const entered = pin[row.staffId] ?? "";
+            return (
+              <li key={`${row.shopId}:${row.staffId}`} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                <div className="min-w-36 flex-1">
+                  <div className="font-medium">{row.label}</div>
+                  <div className="text-xs text-zinc-500">{row.shop}</div>
+                </div>
+                <Badge tone={status === "in" ? "green" : status === "break" ? "amber" : "gray"}>{row.elsewhere ? "Clocked in at another shop" : status ? TEAM_STATUS[status] : "Not clocked in"}</Badge>
+                {canPunch && !row.elsewhere && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Their PIN" aria-label={`${row.label}'s PIN`} value={entered} onChange={(e) => setPin((p) => ({ ...p, [row.staffId]: e.target.value.replace(/\D/g, "") }))} className="w-24" />
+                    {teamNext(status).map((t) => (
+                      <Button key={t} size="sm" variant={BUTTON_TONE[t] === "primary" ? "primary" : "secondary"} disabled={pending || entered.length < 4} onClick={() => punch(row, t)}>
+                        {PUNCH_LABEL[t]}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p className="px-4 pb-3 text-xs text-red-600">{error}</p>}
     </Card>
   );
 }

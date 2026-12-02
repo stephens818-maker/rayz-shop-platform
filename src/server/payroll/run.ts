@@ -1551,10 +1551,17 @@ export function approvalStatus(view: Pick<PayrollView, "locked">, a: Pick<Approv
   return a.current ? "approved" : "stale";
 }
 
+/** The columns that don't reconcile, by name. One mismatch also says which shop and why. */
+export function mismatchBlocked(list: readonly { column: string; detail: string }[]): string {
+  const names = [...new Set(list.map((m) => m.column))];
+  const named = `${names.join(", ")} ${names.length === 1 ? "doesn't" : "don't"} reconcile`;
+  return list.length === 1 ? `${named}: ${list[0].detail}` : named;
+}
+
 /** Why the period can't be approved or locked right now, in a line, or null. */
 export function approvalBlocked(view: PayrollView): string | null {
   if (view.lockOverlaps.length) return "These dates overlap a locked run";
-  if (view.mismatches.length) return `${view.mismatches.length} total${view.mismatches.length === 1 ? " doesn't" : "s don't"} reconcile`;
+  if (view.mismatches.length) return mismatchBlocked(view.mismatches);
   if (view.squireMissing.length) return `Squire's report isn't imported for ${view.squireMissing.map((x) => x.shop).join(", ")}`;
   if (view.settings.hoursFromClock && view.hoursOpen.length) return `Hours aren't locked on the time clock at ${view.hoursOpen.length} shop${view.hoursOpen.length === 1 ? "" : "s"}`;
   return null;
@@ -1575,7 +1582,7 @@ function gate(view: PayrollView | null, start: LocalDate, end: LocalDate): Refus
             ? "These dates are already locked."
             : "This pay period is already locked.",
     };
-  if (view.mismatches.length) return { error: "Totals don't reconcile, so the period can't be approved or locked.", mismatches: view.mismatches };
+  if (view.mismatches.length) return { error: `${mismatchBlocked(view.mismatches)} The period can't be approved or locked until it does.`, mismatches: view.mismatches };
   if (view.squireMissing.length) return { error: squireMissingMessage(view.squireMissing) };
   if (view.settings.hoursFromClock && view.hoursOpen.length) return { error: hoursOpenMessage(view.hoursOpen) };
   return null;

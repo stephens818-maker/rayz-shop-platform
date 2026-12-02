@@ -84,3 +84,43 @@ export async function approvedFor(ctx: Ctx, shopId: string, perm: ApprovalPermis
 export async function approvedActor(ctx: Ctx, shopId: string, perm: ApprovalPermission, approval: Approval | null | undefined, now = new Date()): Promise<Actor> {
   return (await approvedFor(ctx, shopId, perm, approval, now)).actor;
 }
+
+export interface DiscountApprover {
+  id: string;
+  label: string;
+  /** The highest percent of a ticket they may discount. */
+  maxDiscountPct: number;
+  /** Their dollar cap; null is no cap. */
+  limitCents: number | null;
+}
+
+/** People at this shop who can approve a discount above the person at the register, with a time clock PIN. */
+export async function discountApprovers(shopId: string): Promise<DiscountApprover[]> {
+  const ids = await staffWithAccessTo([shopId]);
+  if (!ids.length) return [];
+  const rows = await db
+    .select({ id: staff.id, label: staff.displayLabel })
+    .from(staff)
+    .where(and(inArray(staff.id, ids), eq(staff.active, true), eq(staff.kind, "person"), isNotNull(staff.clockPinHash)))
+    .orderBy(asc(staff.displayLabel));
+  const ok = await Promise.all(
+    rows.map(async (r): Promise<DiscountApprover | null> => {
+      const a = await loadStaffAccess(r.id);
+      const here = a?.byShop.get(shopId);
+      if (!a || !(a.isOwner || here?.permissions.has("pos.discount"))) return null;
+      const maxDiscountPct = a.isOwner ? 100 : (here?.maxDiscountPct ?? 0);
+      const limitCents = a.isOwner ? null : (here?.limits.discountCents ?? 0);
+      if (maxDiscountPct <= 0 || limitCents === 0) return null;
+      return { ...r, maxDiscountPct, limitCents };
+    }),
+  );
+  return ok.filter((r): r is DiscountApprover => !!r);
+}
+
+/** Checks the manager's PIN and returns the discount limit that PIN approves. A wrong PIN counts toward their lockout. */
+export async function approvedDiscount(shopId: string, approval: Approval, now = new Date()): Promise<DiscountApprover> {
+  const who = (await discountApprovers(shopId)).find((p) => p.id === approval.staffId);
+  if (!who) throw forbidden("Pick a manager who can approve discounts at this shop");
+  await checkPin(who.id, approval.pin, now);
+  return who;
+}

@@ -1,4 +1,5 @@
 import { flags } from "@/lib/flags";
+import { formatCents } from "@/lib/money";
 import { checkoutCoverage } from "@/server/memberships";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -6,6 +7,7 @@ import { CelebrationBanner } from "@/components/celebration";
 import { feeDisclosure } from "@/domain/checkout";
 import { taxDisplayOf } from "@/domain/receipt-tax";
 import { can, guardPage, limitsAt } from "@/server/auth/staff";
+import { approvers, discountApprovers, needsManager } from "@/server/manager-approval";
 import { shownBadges } from "@/server/badges";
 import { noteBriefs, noteViewer } from "@/server/client-notes";
 import { entryFields } from "@/server/client-entry";
@@ -104,7 +106,12 @@ export default async function CheckoutPage({
     shownBadges(policy, [c.customer?.id]),
     shopDay([c.shop.id]),
   ]);
-  const people = (await ticketPeople(c.sale)).map((p) => (p.first ? { ...p, name: policy.name(p.first, p.last) } : p));
+  const voidPin = needsManager(ctx, "sales.void");
+  const [voidList, discountList, people] = await Promise.all([
+    voidPin ? approvers(c.shop.id, "sales.void", ctx.staff.id) : [],
+    discountApprovers(c.shop.id),
+    ticketPeople(c.sale).then((rows) => rows.map((p) => (p.first ? { ...p, name: policy.name(p.first, p.last) } : p))),
+  ]);
   const memberCoverage = await checkoutCoverage(
     [c.sale.customerId, ...people.map((p) => p.customerId)].filter((x): x is string => !!x),
     c.shop.id,
@@ -353,6 +360,8 @@ export default async function CheckoutPage({
           waiveCardFee: can(ctx, "pos.waive_card_fee"),
           reassign: can(ctx, "checkout.any"),
         }}
+        voidTicket={{ needsPin: voidPin, approvers: voidList.map((a) => ({ id: a.id, label: a.limitCents === null ? a.label : `${a.label} (up to ${formatCents(a.limitCents)})` })) }}
+        discountApprovers={discountList}
         entry={entryFields(policy)}
       />
     </>

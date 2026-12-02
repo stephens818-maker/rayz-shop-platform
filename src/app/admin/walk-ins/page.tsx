@@ -58,14 +58,18 @@ export default async function WalkInsPage({ searchParams }: { searchParams: Prom
       const mine = current.filter((c) => c.staffId === b.id).sort((a, z) => a.startsAt.getTime() - z.startsAt.getTime());
       const busyNow = mine.find((m) => m.startsAt <= now);
       const nextAt = mine.find((m) => m.startsAt > now)?.startsAt ?? null;
-      const notIn = clock?.days.get(b.id)?.status === "not_in";
-      const state: "free" | "busy" | "off" = !working ? "off" : busyNow ? "busy" : "free";
+      const day = clock?.days.get(b.id);
+      const clockedHere = (day?.status === "in" || day?.status === "break") && !day.elsewhereShopId;
+      const onBreak = day?.status === "break" && clockedHere;
+      const notIn = day?.status === "not_in";
+      const hereNow = working || clockedHere;
+      const state: "free" | "busy" | "off" = !hereNow ? "off" : busyNow || onBreak ? "busy" : "free";
       return {
         id: b.id,
         label: b.displayName,
         color: b.color,
-        state: elsewhere && !working ? ("off" as const) : state,
-        note: notIn ? "Not clocked in" : elsewhere && !working ? "At another shop" : busyNow ? `Busy until ${busyNow.endsAt.toISOString()}` : nextAt ? `Next appt ${nextAt.toISOString()}` : working ? "Open" : "Not working now",
+        state: elsewhere && !clockedHere ? ("off" as const) : state,
+        note: notIn ? "Not clocked in" : elsewhere && !clockedHere ? "At another shop" : onBreak ? "On break" : busyNow ? `Busy until ${busyNow.endsAt.toISOString()}` : nextAt ? `Next appt ${nextAt.toISOString()}` : hereNow ? "Open" : "Not working now",
         until: busyNow?.endsAt.toISOString() ?? nextAt?.toISOString() ?? null,
         untilKind: busyNow ? ("busy" as const) : nextAt ? ("next" as const) : null,
       };

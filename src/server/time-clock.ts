@@ -634,6 +634,12 @@ export interface PunchRequest {
   offline?: { receivedAt: Date };
   /** The app's own id for the punch, so a retry never punches twice. */
   clientPunchId?: string | null;
+  /**
+   * The signed-in person's own PIN was just checked. Their punch counts without the front-desk
+   * clock: the PIN says who punched. A manager punching someone else uses punchForStaff and that
+   * person's PIN instead.
+   */
+  pinChecked?: boolean;
 }
 
 /** The longest break length someone can plan at break start. */
@@ -728,8 +734,8 @@ export async function punch(req: PunchRequest): Promise<PunchResult> {
     qr = req.evidence.deviceShopId === req.shopId ? null : await kioskQrProof(req.shopId, req.proof?.qr, now);
     const v = verifyPunch(req.shopId, clock, { ...req.evidence, qrShopId: qr ? req.shopId : null });
     distanceM = v.distanceM;
-    if (!v.ok) throw new AppError("forbidden", v.problem, { reason: "kiosk_required" });
-    method = v.method;
+    if (!v.ok && !req.pinChecked) throw new AppError("forbidden", v.problem, { reason: "kiosk_required" });
+    method = v.ok ? v.method : "none";
   }
   const deviceId = req.deviceId ?? qr?.deviceId ?? null;
   const pp = photoProblem(req.photo);

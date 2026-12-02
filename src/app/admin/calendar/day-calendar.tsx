@@ -841,6 +841,7 @@ const COLUMN_PUNCH = { in: "Clock in", out: "Clock out", break_start: "Out to lu
 function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: string; label: string }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<{ state: string; next: (keyof typeof COLUMN_PUNCH)[]; since: string | null } | null>(null);
+  const [staffPin, setStaffPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const load = () =>
@@ -877,16 +878,18 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
                   : "Checking the clock…"}
           </div>
           {error && <p className="text-xs text-red-700">{error}</p>}
+          <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Their PIN" aria-label="Staff PIN" value={staffPin} onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ""))} />
           <div className="grid grid-cols-1 gap-1">
             {(status?.next ?? []).map((t) => (
               <Button
                 key={t}
                 size="sm"
-                disabled={pending}
+                disabled={pending || staffPin.length < 4}
                 onClick={() =>
                   start(async () => {
-                    const r = await columnPunchAction({ staffId, shopId, type: t, desk: deskPin() });
+                    const r = await columnPunchAction({ staffId, shopId, type: t, staffPin, desk: deskPin() });
                     if (!r.ok) return setError(r.error);
+                    setStaffPin("");
                     setStatus({ state: r.data.state, next: r.data.next, since: r.data.since });
                     setError(null);
                   })

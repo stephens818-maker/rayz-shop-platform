@@ -12,6 +12,7 @@ import {
   draftPayouts,
   employeeFeeCents,
   instantFeePayer,
+  absorbedRefundOffset,
   receivedCents,
   shopCostCents,
   effectiveMethod,
@@ -202,6 +203,22 @@ describe("payout setup reminders in the brand's tip policy", () => {
     expect(reminderPolicy(brandTipPolicy({ reminderEveryDays: 0, reminderMax: 11 }))).toEqual({ everyDays: 3, max: 4 });
     expect(reminderPolicy(brandTipPolicy({ reminderEveryDays: 2.5, reminderMax: "2" }))).toEqual({ everyDays: 3, max: 4 });
     expect(brandTipPolicy({ reminderEveryDays: 14, reminderMax: 10 })).toMatchObject({ reminderEveryDays: REMINDER_DAYS.max, reminderMax: REMINDER_MAX.max });
+  });
+});
+
+describe("an absorbed refund's offsetting adjust", () => {
+  it("is the core_0157 row that puts the ledger back, not a second tip", () => {
+    expect(absorbedRefundOffset("core_0157:c7691925-60ed-4d10-9c5a-fdfd16e482c0")).toBe(true);
+    expect(absorbedRefundOffset("manager wrote this")).toBe(false);
+    expect(absorbedRefundOffset(null)).toBe(false);
+  });
+});
+
+describe("an absorbed refund's offsetting adjust", () => {
+  it("is the core_0157 row that puts the ledger back, not a second tip", () => {
+    expect(absorbedRefundOffset("core_0157:c7691925-60ed-4d10-9c5a-fdfd16e482c0")).toBe(true);
+    expect(absorbedRefundOffset("manager wrote this")).toBe(false);
+    expect(absorbedRefundOffset(null)).toBe(false);
   });
 });
 

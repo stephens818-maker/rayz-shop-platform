@@ -275,8 +275,8 @@ export function WalkIns({
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: b.color }} />
                 <span className="flex-1 font-medium">{b.label}</span>
                 <span className="text-xs text-zinc-500">{b.note === "Not clocked in" ? "" : b.until ? `${b.untilKind === "busy" ? "Busy until" : "Next at"} ${t(b.until)}` : b.note}</span>
-                <Badge tone={b.note === "Not clocked in" ? "amber" : b.state === "free" ? "green" : b.state === "busy" ? "violet" : "gray"}>
-                  {b.note === "Not clocked in" ? "Not clocked in" : b.state === "free" ? "Free" : b.state === "busy" ? "In chair" : "Off"}
+                <Badge tone={b.note === "Not clocked in" || b.note === "On break" ? "amber" : b.state === "free" ? "green" : b.state === "busy" ? "violet" : "gray"}>
+                  {b.note === "Not clocked in" ? "Not clocked in" : b.note === "On break" ? "On break" : b.state === "free" ? "Free" : b.state === "busy" ? "In chair" : "Off"}
                 </Badge>
               </li>
             ))}
