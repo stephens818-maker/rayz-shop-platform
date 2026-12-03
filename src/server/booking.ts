@@ -33,6 +33,7 @@ import {
   pickBarber,
   squeezeCheck,
   totalDuration,
+  walkInSlotFree,
 } from "@/domain/availability";
 import type { Opening } from "@/domain/booking-group";
 import { closedOn, takesOnlineBookings } from "@/domain/location-lifecycle";
@@ -41,6 +42,7 @@ import { bookedForReal } from "@/server/calendar-sample";
 import { fullAddress, mapsUrl, validLatLng } from "@/domain/location-profile";
 import { appBaseUrl } from "@/lib/deployment";
 import { effectiveEnd } from "@/domain/clock-blocks";
+import { seatableNow } from "@/domain/clock-live";
 import { shopClockSettings } from "@/domain/time-clock";
 import { trailingBuffer } from "@/domain/timing";
 import { appointmentCode } from "@/lib/ids";
@@ -400,7 +402,15 @@ export async function bookInTx(input: CreateAppointmentInput, tx: DBorTx) {
         const b = r.barbers.find((x) => x.id === id);
         throw new AppError("bad_request", offGridMessage(day, id, start, b?.displayName, r.timing.get(id)!.plan.intervalMin), { offGrid: true });
       }
-      free = onGrid.filter((id) => isSlotFree(day, id, t));
+      const clocked = gridExempt && date === todayLocal(now) ? await clockedInNow(r.shop, r.staffIds, now, tx) : null;
+      free = onGrid.filter((id) => (clocked ? walkInSlotFree(day, id, t, clocked) : isSlotFree(day, id, t)));
+      if (free.length === 0 && clocked) {
+        if (r.requestedStaffId && !clocked.includes(r.requestedStaffId)) {
+          const b = r.barbers.find((x) => x.id === r.requestedStaffId);
+          throw new AppError("slot_unavailable", `${b?.displayName ?? "That barber"} isn't clocked in.`);
+        }
+        if (!clocked.length) throw new AppError("slot_unavailable", "Nobody is clocked in.");
+      }
     }
     if (free.length === 0) throw new AppError("slot_unavailable", "That time was just taken — please pick another");
     // The booking site takes no card: barbers who need one are booked in the app (which saves a card) or by phone.
@@ -913,8 +923,10 @@ export async function quickWalkIn(input: {
   const barbers = await shopBarbers(shop.id);
   const candidates = input.preferredStaffId ? barbers.filter((b) => b.id === input.preferredStaffId) : barbers;
   const plans = toStaffPlans(await bookingPlans(shop, candidates.map((c) => c.id), [service]));
-  const day = await loadDayInput(shop, localDateOf(now), { durationMin: service.durationMin, staffIds: candidates.map((c) => c.id), plans, now, staffOverride: true });
-  const free = candidates.map((c) => c.id).filter((id) => isSlotFree(day, id, start.getTime()));
+  const ids = candidates.map((c) => c.id);
+  const clocked = await clockedInNow(shop, ids, now);
+  const day = await loadDayInput(shop, localDateOf(now), { durationMin: service.durationMin, staffIds: ids, plans, now, staffOverride: true });
+  const free = ids.filter((id) => walkInSlotFree(day, id, start.getTime(), clocked));
   const [firstName, ...rest] = (known ? `${known.firstName} ${known.lastName ?? ""}` : input.name).trim().split(/\s+/);
   if (!firstName) throw new AppError("bad_request", "Add the client's name");
   const customer = { firstName, lastName: rest.join(" ") || null, phone: input.phone || null };
@@ -937,7 +949,7 @@ export async function quickWalkIn(input: {
     return { seated: true as const, appointment: appt };
   }
 
-  const wait = await estimateWait(shop.id, candidates.map((c) => c.id), now);
+  const wait = await estimateWait(shop.id, clocked.length ? clocked : ids, now);
   const client = known ?? (await db.transaction((tx) => findOrCreateCustomer(customer, shop.id, tx, { allowNoContact: true, smsOptInIfNew: true, consent: staffConsentContext(input.actor.staffId) })));
   const [entry] = await db
     .insert(waitlistEntries)
@@ -953,6 +965,13 @@ export async function quickWalkIn(input: {
     .returning();
   await audit(input.actor, "waitlist.add", "waitlist", entry.id, { quotedWaitMin: wait }, shop.id);
   return { seated: false as const, entry };
+}
+
+/** Who the time clock says can take a walk-in at this shop right now. */
+async function clockedInNow(shop: { id: string; timeClock: unknown }, staffIds: string[], now: Date, tx: DBorTx = db): Promise<string[]> {
+  if (!staffIds.length) return [];
+  const { days } = await liveClock(shop, localDateOf(now), staffIds, now, tx);
+  return staffIds.filter((id) => seatableNow(days.get(id)));
 }
 
 /** Rough wait: minutes until the earliest barber's current/next appointment run ends, plus the queue ahead. */

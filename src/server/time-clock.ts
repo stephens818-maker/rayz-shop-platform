@@ -29,8 +29,9 @@ import { periodOf } from "@/domain/payroll/calendar";
 import { dailyHours, minutesToCenti, overtimeSlices, sliceKey, splitByLocalDay, weekStartOf, type Slice, type TimeEntry } from "@/domain/payroll/overtime";
 import type { PayrollSettings } from "@/domain/payroll/calc";
 import {
-  FLAG_LABEL,
   PIN_LOCKED_UNTIL_UNLOCKED,
+  punchBadges,
+  punchedBySelf,
   PIN_MAX_FAILURES,
   PROBLEM_LABEL,
   allowedNext,
@@ -851,9 +852,10 @@ export async function punch(req: PunchRequest): Promise<PunchResult> {
 }
 
 /**
- * A live punch from the calendar, by a manager or by the person themselves. Same timesheet, breaks
- * and payroll hours as a front-desk punch. Source and method are "manager", and the audit names who
- * punched. No kiosk, QR or photo: the person is already signed in, or a shop login just checked their PIN.
+ * A live punch from the calendar or the team list, by the person or by a manager who checked their
+ * PIN. Same timesheet, breaks and payroll hours as a front-desk punch. Their own punch is source
+ * "self" and reads as clocked in by them. A manager punching someone else is source "manager" and
+ * flagged as added by a manager. The audit names who punched either way. No kiosk, QR or photo.
  */
 export async function punchForStaff(o: { actor: Actor; byStaffId: string; staffId: string; shopId: string; type: PunchType; now?: Date }): Promise<PunchResult> {
   const now = o.now ?? new Date();
@@ -882,7 +884,8 @@ export async function punchForStaff(o: { actor: Actor; byStaffId: string; staffI
   }
   if (state.shift && state.shift.shopId !== o.shopId) throw bad(`They're clocked in at ${state.shift.shop}. Punch there.`);
   if (locked) throw new AppError("conflict", "This pay period is locked, so no more punches can go into it. Ask a manager.");
-  const flags: PunchFlag[] = ["manual"];
+  const self = o.byStaffId === o.staffId;
+  const flags: PunchFlag[] = self ? [] : ["manual"];
   let offScheduleMin: number | null = null;
   if (sched && (o.type === "in" || o.type === "out")) {
     const day = o.type === "out" && state.shift ? localDateOf(state.shift.start) : date;
@@ -899,8 +902,8 @@ export async function punchForStaff(o: { actor: Actor; byStaffId: string; staffI
         type: o.type,
         at: now,
         originalAt: now,
-        source: "manager",
-        method: "manager",
+        source: self ? "self" : "manager",
+        method: self ? "none" : "manager",
         flags,
         offScheduleMin,
         createdBy: o.byStaffId,
@@ -908,7 +911,7 @@ export async function punchForStaff(o: { actor: Actor; byStaffId: string; staffI
       .returning({ id: timePunches.id });
     await rederive(o.staffId, now, now, tx, rules);
     const cleared = await clearApprovals(o.staffId, o.shopId, [date], tx);
-    await audit(o.actor, "timeclock.punch", "time_punch", row.id, { staffId: o.staffId, type: o.type, source: "manager", method: "manager", flags, by: o.byStaffId, approvalsCleared: cleared }, o.shopId, tx);
+    await audit(o.actor, "timeclock.punch", "time_punch", row.id, { staffId: o.staffId, type: o.type, source: self ? "self" : "manager", method: self ? "none" : "manager", flags, by: o.byStaffId, self, approvalsCleared: cleared }, o.shopId, tx);
     await syncClockBlocks([o.staffId], { from: now, to: now }, { tx, now, actor: o.actor });
     if (o.type === "in" || o.type === "break_end") await releaseHeldStaffNotices(o.staffId, now, tx);
     return row.id;
@@ -1140,6 +1143,8 @@ export interface ShiftView {
   methods: string[];
   photos: string[];
   edited: boolean;
+  /** "Clocked in by Michelle" when they punched themselves. Null when a manager entered the clock-in. */
+  by: string | null;
 }
 
 export interface TimesheetShop {
@@ -1167,8 +1172,9 @@ export interface TimesheetView {
 /** A shift still open counts on the timesheet through now, until it is old enough to be a forgotten clock-out. */
 const OPEN_SHIFT_MS = 24 * 3600_000;
 
-/** Shifts with their paid time, breaks and the flags on their punches. */
-function shiftViews(shifts: Shift[], punches: Map<string, PunchRow>, rulesAt: (shopId: string) => ClockRules, sched: Map<string, ScheduleRow[]>, now = new Date()): ShiftView[] {
+/** Shifts with their paid time, breaks and the flags on their punches. `nameOf` names a self punch. */
+function shiftViews(shifts: Shift[], punches: Map<string, PunchRow>, rulesAt: (shopId: string) => ClockRules, sched: Map<string, ScheduleRow[]>, now = new Date(), nameOf: (staffId: string) => string = () => ""): ShiftView[] {
+  const credit = (p: PunchRow) => ({ type: p.type, source: p.source, staffId: p.staffId, createdBy: p.createdBy, editedAt: p.editedAt, note: p.note, flags: p.flags ?? [] });
   return shifts.map((s) => {
     const rules = rulesAt(s.shopId);
     const running = !s.end && now.getTime() - s.start.getTime() <= OPEN_SHIFT_MS && now > s.start;
@@ -1193,10 +1199,11 @@ function shiftViews(shifts: Shift[], punches: Map<string, PunchRow>, rulesAt: (s
         const m = ((b.end ?? s.end ?? b.start).getTime() - b.start.getTime()) / 60_000;
         return { startId: b.startId, endId: b.endId, start: b.start.toISOString(), end: b.end?.toISOString() ?? null, paid: !(rules.unpaidBreakFromMinutes === 0 || m >= rules.unpaidBreakFromMinutes) };
       }),
-      flags: [...new Set(all.flatMap((p) => p.flags as PunchFlag[]))].filter((f) => f in FLAG_LABEL),
+      flags: [...new Set(all.flatMap((p) => punchBadges(credit(p), nameOf(p.staffId)).flags))],
       methods: [...new Set(all.map((p) => p.method))],
       photos: all.filter((p) => p.hasPhoto).map((p) => p.id),
-      edited: all.some((p) => !!p.editedAt || p.source === "manager"),
+      edited: all.some((p) => !punchedBySelf(credit(p)) && (!!p.editedAt || p.source === "manager")),
+      by: ins && punchedBySelf(credit(ins)) && nameOf(s.staffId) ? punchBadges(credit(ins), nameOf(s.staffId)).self : null,
     };
   });
 }
@@ -1222,7 +1229,7 @@ export async function timesheetView(staffId: string, periodStart: LocalDate, sho
   const periodShifts = shifts.filter((s) => inPeriod(localDateOf(s.start)));
   const now = new Date();
   const rulesAt = await clockRulesAt([...new Set(periodShifts.map((x) => x.shopId))]);
-  const views = shiftViews(periodShifts, byId, rulesAt, sched, now);
+  const views = shiftViews(periodShifts, byId, rulesAt, sched, now, () => who.displayLabel);
   const overlapping = shifts.filter((s) => inPeriod(localDateOf(s.start)) || (s.end && inPeriod(localDateOf(new Date(s.end.getTime() - 1)))));
   const owned = new Set<string>([
     ...overlapping.flatMap((s) => [s.inId, s.outId, ...s.breaks.flatMap((b) => [b.startId, b.endId])].filter((x): x is string => !!x)),
@@ -1350,7 +1357,8 @@ export async function shiftsBetween(shopIds: readonly string[], from: LocalDate,
     const d = localDateOf(s.start);
     return d >= from && d <= to;
   });
-  const views = shiftViews(shifts, byId, await clockRulesAt([...new Set(shifts.map((s) => s.shopId))]), await schedulesOf([...new Set(shifts.map((s) => s.staffId))]));
+  const who = new Map((await db.select({ id: staff.id, label: staff.displayLabel }).from(staff).where(inArray(staff.id, [...new Set(shifts.map((s) => s.staffId))].concat(["00000000-0000-0000-0000-000000000000"])))).map((s) => [s.id, s.label]));
+  const views = shiftViews(shifts, byId, await clockRulesAt([...new Set(shifts.map((s) => s.shopId))]), await schedulesOf([...new Set(shifts.map((s) => s.staffId))]), new Date(), (id) => who.get(id) ?? "");
   return views.map((v, i) => ({ ...v, staffId: shifts[i].staffId }));
 }
 
@@ -1453,7 +1461,7 @@ export async function timesheetList(periodStart: LocalDate, shopIds: readonly st
   const byId = new Map(punches.map((p) => [p.id, p]));
   const { shifts, problems } = pairPunches(punches.map(asLike));
   const inPeriod = (d: LocalDate) => d >= period.start && d <= period.end;
-  const views = shiftViews(shifts.filter((s) => inPeriod(localDateOf(s.start)) && shopIds.includes(s.shopId)), byId, rules, sched);
+  const views = shiftViews(shifts.filter((s) => inPeriod(localDateOf(s.start)) && shopIds.includes(s.shopId)), byId, rules, sched, new Date(), (id) => people.find((p) => p.id === id)?.label ?? "");
   const keys = new Set<string>();
   for (const s of slices) if (s.periodStart === period.start && shopIds.includes(s.shopId) && (s.worked || s.pto || s.training)) keys.add(`${s.staffId}|${s.shopId}`);
   for (const v of views) keys.add(`${punches.find((p) => p.id === v.inId)!.staffId}|${v.shopId}`);

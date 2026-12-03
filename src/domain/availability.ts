@@ -348,6 +348,20 @@ export function isSlotFree(input: DayAvailabilityInput, staffId: string, start: 
   return fits(plan, start, workSpans(input, staffId), busy);
 }
 
+/**
+ * A walk-in starting at `start`. `clockedIn` is who the time clock says is at this shop right now
+ * (not on a break, not at another shop). They can take it even outside scheduled hours. Someone
+ * who is not clocked in cannot, even inside their hours. An appointment or a block still holds the chair.
+ */
+export function walkInSlotFree(input: DayAvailabilityInput, staffId: string, start: number, clockedIn: readonly string[]): boolean {
+  if (!clockedIn.includes(staffId)) return false;
+  const plan = planFor(input, staffId);
+  if (plan.durationMin <= 0 || start < earliestStart(input, plan) || beyondWindow(input, plan)) return false;
+  const held = holdAt(plan, start).held;
+  const busy = [...blockSpans(input, staffId), ...heldSpans(input, staffId)];
+  return !busy.some((b) => overlaps(b, held));
+}
+
 /** The rules a staff "squeeze in" may bend. It never puts two services in one chair at once or books over time off. */
 export type SqueezeBypass = "off_grid" | "buffer" | "outside_hours";
 export const SQUEEZE_BYPASS_LABEL: Record<SqueezeBypass, string> = {

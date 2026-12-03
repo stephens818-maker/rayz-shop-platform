@@ -10,6 +10,7 @@ import { estimateWait, waitlistForShop } from "@/server/booking";
 import { briefsFor } from "@/server/client-notes";
 import { clientPolicy } from "@/server/client-privacy";
 import { shopBarbers, shopCatalog } from "@/server/catalog";
+import { seatableNow } from "@/domain/clock-live";
 import { liveClock } from "@/server/clock-live";
 import { entryFields } from "@/server/client-entry";
 import { WalkIns } from "./walk-ins";
@@ -72,14 +73,16 @@ export default async function WalkInsPage({ searchParams }: { searchParams: Prom
         note: notIn ? "Not clocked in" : elsewhere && !clockedHere ? "At another shop" : onBreak ? "On break" : busyNow ? `Busy until ${busyNow.endsAt.toISOString()}` : nextAt ? `Next appt ${nextAt.toISOString()}` : hereNow ? "Open" : "Not working now",
         until: busyNow?.endsAt.toISOString() ?? nextAt?.toISOString() ?? null,
         untilKind: busyNow ? ("busy" as const) : nextAt ? ("next" as const) : null,
+        seatable: seatableNow(day),
       };
     })
     .filter((b) => b.state !== "off" || scheds.some((s) => s.staffId === b.id && s.shopId === shopId));
-  const [wait, briefs] = await Promise.all([estimateWait(shopId, board.filter((b) => b.state !== "off").map((b) => b.id), now), briefsFor(ctx, waitlist.map((w) => w.customerId))]);
+  const seatable = board.filter((b) => b.seatable).map((b) => b.id);
+  const [wait, briefs] = await Promise.all([estimateWait(shopId, seatable.length ? seatable : board.filter((b) => b.state !== "off").map((b) => b.id), now), briefsFor(ctx, waitlist.map((w) => w.customerId))]);
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Walk-ins & waitlist" subtitle={`${shop.name} · current quoted wait about ${wait} min`} />
+      <PageHeader title="Walk-ins & waitlist" subtitle={seatable.length ? `${shop.name} · current quoted wait about ${wait} min` : `${shop.name} · nobody is clocked in`} />
       {barbers.length === 0 ? (
         <Empty title={`No barbers are set up at ${shop.name} yet`}>Walk-ins need at least one barber with hours at this shop. Add one under Staff &amp; schedules.</Empty>
       ) : (

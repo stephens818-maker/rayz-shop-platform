@@ -5,7 +5,7 @@ import { and, asc, eq, gte, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { shops, staff, timePunches } from "@/db/schema";
 import { Badge, Card, CardHeader, Empty, Notice, PageHeader, Table, Td, Th, cx } from "@/components/ui";
-import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, clockRuleText, type PunchFlag } from "@/domain/time-clock";
+import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, clockRuleText, punchBadges } from "@/domain/time-clock";
 import { formatDate, formatTime, startOfLocalDay, todayLocal } from "@/lib/time";
 import { workShopIds } from "@/server/auth/access";
 import { can, guardPage, openShops } from "@/server/auth/staff";
@@ -68,7 +68,18 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
     clockState(me, now),
     shopClocks(open),
     db
-      .select({ id: timePunches.id, type: timePunches.type, at: timePunches.at, shop: shops.name, method: timePunches.method, flags: timePunches.flags })
+      .select({
+        id: timePunches.id,
+        type: timePunches.type,
+        at: timePunches.at,
+        shop: shops.name,
+        method: timePunches.method,
+        source: timePunches.source,
+        flags: timePunches.flags,
+        createdBy: timePunches.createdBy,
+        editedAt: timePunches.editedAt,
+        note: timePunches.note,
+      })
       .from(timePunches)
       .innerJoin(shops, eq(shops.id, timePunches.shopId))
       .where(and(eq(timePunches.staffId, me), gte(timePunches.at, startOfLocalDay(todayLocal(now))), isNull(timePunches.voidedAt)))
@@ -129,23 +140,29 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
               </tr>
             </thead>
             <tbody>
-              {today.map((p) => (
+              {today.map((p) => {
+                const shown = punchBadges({ type: p.type, source: p.source, staffId: me, createdBy: p.createdBy, editedAt: p.editedAt, note: p.note, flags: (p.flags as string[]) ?? [] }, ctx.staff.displayLabel);
+                const ownMethod = shown.self && (p.method === "none" || p.method === "manager");
+                return (
                 <tr key={p.id}>
-                  <Td>{formatTime(p.at)}</Td>
                   <Td>
                     {PUNCH_LABEL[p.type]}
-                    {(p.flags as PunchFlag[])
-                      .filter((f) => f in FLAG_LABEL)
-                      .map((f) => (
-                        <Badge key={f} tone="amber" className="ml-1">
-                          {FLAG_LABEL[f]}
-                        </Badge>
-                      ))}
+                    {shown.self && (
+                      <Badge tone="gray" className="ml-1">
+                        {shown.self}
+                      </Badge>
+                    )}
+                    {shown.flags.map((f) => (
+                      <Badge key={f} tone="amber" className="ml-1">
+                        {FLAG_LABEL[f]}
+                      </Badge>
+                    ))}
                   </Td>
                   <Td>{p.shop}</Td>
-                  <Td>{METHOD_LABEL[p.method]}</Td>
+                  <Td>{ownMethod ? "Their PIN" : METHOD_LABEL[p.method]}</Td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
         )}

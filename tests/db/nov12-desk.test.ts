@@ -192,7 +192,9 @@ describe("shop login", () => {
       .where(eq(m.schema.timePunches.staffId, michelle.id))
       .orderBy(m.drizzle.desc(m.schema.timePunches.at))
       .limit(1);
-    expect(punched.source).toBe("manager");
+    expect(punched.source).toBe("self");
+    expect(punched.method).toBe("none");
+    expect(punched.flags).not.toContain("manual");
     expect(punched.createdBy).toBe(michelle.id);
 
     const opened = await (await import("@/app/admin/drawer/actions")).openDrawerAction({ shopId: shop.id, date: m.time.todayLocal(), openingCents: 15000, desk: pin });

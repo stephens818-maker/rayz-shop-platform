@@ -912,6 +912,16 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-03: walk-ins follow the clock, and a self punch names who clocked in
+
+No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. No money rows were edited.
+
+A walk-in now seats only someone the time clock says is at this shop and not on a break. That person can take one even outside their scheduled hours. Jessica clocked in before her hours is seated instead of "Nobody is free", and seating her from the waitlist no longer comes back as "That time was just taken". Delaney and Makenna, when they are not clocked in, are not on the walk-in buttons or in the Seat list. The board still shows them as not clocked in. An appointment or a block still holds the chair. Online booking is unchanged.
+
+A punch the person made themselves reads "Clocked in by Michelle" (or the same for out and breaks). That includes a punch already stored from the calendar or the team list, which used to say "Added by a manager". That wording is only for a punch a manager entered or later edited. The audit still names who punched.
+
+Still queued, not in this run: speed, the appointment list, cancel reason, receipt wording, and the rest of the Round 12 medium items.
+
 ### 2026-12-02: manager PIN on void and discounts, the clock, and Jessica's $7.60
 
 No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. No money rows were edited.

@@ -18,7 +18,7 @@ import { deskPin } from "@/components/desk-pin";
 import { linkWalkInsAction, notifyAction, seatAction, waitlistStatusAction, walkInAction } from "./actions";
 import { formatTime } from "@/lib/time";
 
-type Barber = { id: string; label: string; color: string; state: "free" | "busy" | "off"; note: string; until: string | null; untilKind: "busy" | "next" | null };
+type Barber = { id: string; label: string; color: string; state: "free" | "busy" | "off"; note: string; until: string | null; untilKind: "busy" | "next" | null; seatable: boolean };
 type Entry = {
   id: string;
   name: string;
@@ -111,7 +111,8 @@ export function WalkIns({
     );
 
   const top = services.slice(0, 6);
-  const free = barbers.filter((b) => b.state === "free");
+  const seatable = barbers.filter((b) => b.seatable);
+  const free = seatable.filter((b) => b.state === "free");
 
   return (
     <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
@@ -238,9 +239,7 @@ export function WalkIns({
                 <Chip on={pref === null} onClick={() => setPref(null)}>
                   Next available
                 </Chip>
-                {barbers
-                  .filter((b) => b.state !== "off")
-                  .map((b) => (
+                {seatable.map((b) => (
                     <Chip key={b.id} on={pref === b.id} onClick={() => setPref(b.id)}>
                       {b.label}
                     </Chip>
@@ -316,8 +315,8 @@ function WaitRow({
   pending: boolean;
   run: <T>(fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, ok?: (d: T) => void) => void;
 }) {
-  const working = barbers.filter((b) => b.state !== "off");
-  const [staffId, setStaffId] = useState(w.preferredStaffId ?? barbers.find((b) => b.state === "free")?.id ?? working[0]?.id ?? "");
+  const working = barbers.filter((b) => b.seatable);
+  const [staffId, setStaffId] = useState((w.preferredStaffId && working.some((b) => b.id === w.preferredStaffId) ? w.preferredStaffId : null) ?? working.find((b) => b.state === "free")?.id ?? working[0]?.id ?? "");
   const waited = Math.max(0, Math.round((Date.now() - new Date(w.joinedAt).getTime()) / 60_000));
   const over = w.quotedWaitMin != null && waited > w.quotedWaitMin;
   return (

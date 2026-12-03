@@ -373,6 +373,52 @@ export const FLAG_LABEL: Record<PunchFlag, string> = {
   offline: "Sent later (the phone was offline)",
 };
 
+/** Enough of a punch to say who made it. A manager's later edit is `editedAt`. A punch they added has a `note`. */
+export interface PunchCredit {
+  type: PunchType;
+  source: "self" | "kiosk" | "manager";
+  staffId: string;
+  createdBy: string | null;
+  editedAt: Date | null;
+  note: string | null;
+  flags: readonly string[];
+}
+
+/**
+ * The person punched themselves: their own page, the front-desk clock, or their own name on the
+ * calendar or team list. A live self punch used to be stored as a manager punch (no reason note).
+ * A punch a manager added has that note, and one they edited has `editedAt`.
+ */
+export function punchedBySelf(p: PunchCredit): boolean {
+  if (p.editedAt) return false;
+  if (p.source === "self" || p.source === "kiosk") return true;
+  return p.source === "manager" && p.createdBy != null && p.createdBy === p.staffId && !(p.note && p.note.trim());
+}
+
+const SELF_PUNCH_VERB: Record<PunchType, string> = {
+  in: "Clocked in",
+  out: "Clocked out",
+  break_start: "Break started",
+  break_end: "Break ended",
+};
+
+/** "Clocked in by Michelle" for a punch the person made themselves. */
+export function selfPunchLabel(type: PunchType, name: string): string {
+  return `${SELF_PUNCH_VERB[type]} by ${name}`;
+}
+
+/**
+ * What to show on the punch. A self punch is named. "Added by a manager" is only a punch a manager
+ * entered or later edited, including one that was stored without the flag.
+ */
+export function punchBadges(p: PunchCredit, name: string): { self: string | null; flags: PunchFlag[] } {
+  const self = punchedBySelf(p);
+  const flags = p.flags.filter((f): f is PunchFlag => f in FLAG_LABEL && !(f === "manual" && self));
+  const manager = !self && (!!p.editedAt || p.source === "manager" || p.flags.includes("manual"));
+  if (manager && !flags.includes("manual")) flags.push("manual");
+  return { self: self ? selfPunchLabel(p.type, name) : null, flags };
+}
+
 export interface ScheduleRow {
   weekday: number;
   startMin: number;

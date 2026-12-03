@@ -5,7 +5,7 @@ import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { shops, staff, timePunches } from "@/db/schema";
 import { Badge, Card, CardHeader, Empty, Notice, PageHeader, Table, Td, Th, cx } from "@/components/ui";
-import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, pinLocked, wallStamp, type PunchFlag, type PunchType } from "@/domain/time-clock";
+import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, pinLocked, punchBadges, wallStamp, type PunchType } from "@/domain/time-clock";
 import { formatDate, formatDateTime, formatTime, todayLocal } from "@/lib/time";
 import { workShopIds } from "@/server/auth/access";
 import { can, canAny, guardPage } from "@/server/auth/staff";
@@ -164,6 +164,7 @@ export default async function TimesheetPage({ params, searchParams }: { params: 
                                 break {clock(b.start)}–{b.end ? `${clock(b.end)} ${b.paid ? "(paid)" : "(unpaid)"}` : "?"}
                               </span>
                             ))}
+                            {sh.by && <Badge tone="gray">{sh.by}</Badge>}
                             {sh.flags.map((f) => (
                               <Badge key={f} tone="amber">
                                 {FLAG_LABEL[f]}
@@ -210,21 +211,30 @@ export default async function TimesheetPage({ params, searchParams }: { params: 
                   </tr>
                 </thead>
                 <tbody>
-                  {mine.map((p) => (
+                  {mine.map((p) => {
+                    const shown = punchBadges(
+                      { type: p.type, source: p.source, staffId: p.staffId, createdBy: p.createdBy, editedAt: p.editedAt, note: p.note, flags: p.flags ?? [] },
+                      view.label,
+                    );
+                    const ownMethod = shown.self && (p.method === "none" || p.method === "manager");
+                    return (
                     <tr key={p.id} className={p.voidedAt ? "text-zinc-400 line-through" : undefined}>
                       <Td className="tabular-nums">{formatDateTime(p.at, { zone: true })}</Td>
                       <Td>
                         {PUNCH_LABEL[p.type]}
-                        {(p.flags as PunchFlag[])
-                          .filter((f) => f in FLAG_LABEL)
-                          .map((f) => (
-                            <Badge key={f} tone="amber" className="ml-1">
-                              {FLAG_LABEL[f]}
-                            </Badge>
-                          ))}
+                        {shown.self && (
+                          <Badge tone="gray" className="ml-1">
+                            {shown.self}
+                          </Badge>
+                        )}
+                        {shown.flags.map((f) => (
+                          <Badge key={f} tone="amber" className="ml-1">
+                            {FLAG_LABEL[f]}
+                          </Badge>
+                        ))}
                       </Td>
                       <Td className="text-xs">
-                        {METHOD_LABEL[p.method]}
+                        {ownMethod ? "Their PIN" : METHOD_LABEL[p.method]}
                         {p.source === "kiosk" && " (front desk)"}
                       </Td>
                       <Td className="text-xs text-zinc-500">
@@ -237,7 +247,8 @@ export default async function TimesheetPage({ params, searchParams }: { params: 
                       </Td>
                       <Td>{canEdit && !locked && !p.voidedAt && <EditPunch punch={{ id: p.id, type: p.type, shopId: p.shopId, when: wallStamp(p.at) }} shops={pickShops} />}</Td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </Table>
               {canEdit && !locked && <AddPunch staffId={staffId} shops={pickShops.filter((x) => x.id === s.shopId)} defaultLocal={`${period.start}T09:00`} />}

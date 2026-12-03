@@ -31,6 +31,7 @@ import {
   punchDistanceM,
   clockRuleText,
   pinLocked,
+  punchBadges,
   PIN_LOCKED_UNTIL_UNLOCKED,
   isRepeatedWallTime,
   wallInstant,
@@ -44,6 +45,28 @@ let n = 0;
 const p = (type: PunchType, local: string, staffId = "b1", shopId = "s1"): PunchLike => ({ id: `p${++n}`, staffId, shopId, type, at: at(local) });
 const RULES = DEFAULT_CLOCK_RULES;
 const minutes = (a: Date, b: Date) => (b.getTime() - a.getTime()) / 60_000;
+
+describe("who a punch is attributed to", () => {
+  const row = (over: Partial<Parameters<typeof punchBadges>[0]> = {}) => ({
+    type: "in" as const,
+    source: "manager" as const,
+    staffId: "michelle",
+    createdBy: "michelle",
+    editedAt: null,
+    note: null,
+    flags: ["manual"],
+    ...over,
+  });
+
+  it("names a self punch, including one stored as a manager punch, and keeps a real manager punch", () => {
+    expect(punchBadges(row(), "Michelle")).toEqual({ self: "Clocked in by Michelle", flags: [] });
+    expect(punchBadges(row({ source: "self", flags: [] }), "Michelle").self).toBe("Clocked in by Michelle");
+    expect(punchBadges(row({ type: "out", source: "self", flags: [] }), "Michelle").self).toBe("Clocked out by Michelle");
+    expect(punchBadges(row({ createdBy: "owner" }), "Michelle")).toEqual({ self: null, flags: ["manual"] });
+    expect(punchBadges(row({ note: "Missed the clock" }), "Michelle").flags).toEqual(["manual"]);
+    expect(punchBadges(row({ source: "self", flags: [], editedAt: new Date("2026-12-03T15:00:00Z") }), "Michelle")).toEqual({ self: null, flags: ["manual"] });
+  });
+});
 
 describe("punch pairing", () => {
   it("pairs in and out into a shift, per person", () => {
