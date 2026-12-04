@@ -33,6 +33,17 @@ export const PAYMENTS_MODE_LABEL: Record<PaymentsMode, string> = {
 
 export const PAYMENTS_MODE_SHORT: Record<PaymentsMode, string> = { connected: "Own account", entity: "Owner account", brand: "Brand account", cash_only: "Cash only" };
 
+/**
+ * Where this shop's card money is paid out, in the same words as the mode on Location setup.
+ * A shop on its own account pays its own bank, even when the owner is Ray'z Corporate.
+ */
+export function payoutBankLine(mode: PaymentsMode, shopName: string, ownerName: string | null): string {
+  if (mode === "cash_only") return "Cash only";
+  if (mode === "brand") return "To the brand's bank";
+  if (mode === "entity") return `To ${ownerName?.trim() || "the owner"}'s bank`;
+  return `To ${shopName}'s bank`;
+}
+
 export const PAYMENTS_MODE_HINT: Record<PaymentsMode, string> = {
   entity:
     "For an owner with several shops under one business (a franchisee, or a corporate LLC). Stripe onboards the owner once (legal details, tax ID, bank); every shop of theirs on this setting settles and pays out there.",
@@ -81,12 +92,29 @@ export function takesCards(mode: PaymentsMode, a: AccountFlags | null | undefine
 }
 
 /**
+ * The one answer checkout, the customer screen, setup and payouts share. A simulated account
+ * (sim_acct_*) counts only while this server has no Stripe keys. With live Stripe it is not approved,
+ * so those pages must not say the shop is taking cards.
+ */
+export function cardsReady(mode: PaymentsMode, a: (AccountFlags & { simulated?: boolean }) | null | undefined, liveStripe: boolean): boolean {
+  if (liveStripe && a?.simulated) return false;
+  return takesCards(mode, a);
+}
+
+/** The badge setup and payouts show. Same rule as cardsReady: a simulator stand-in is not "Taking card payments" while Stripe is live. */
+export function shownAccountState(a: (AccountFlags & { simulated?: boolean }) | null | undefined, liveStripe: boolean): AccountState {
+  if (liveStripe && a?.simulated && !a.deauthorizedAt) return "onboarding";
+  return accountState(a);
+}
+
+/**
  * The go-live checklist's payments step. Go-live waits for Stripe to enable charges on the shop's
  * own account; payouts can follow. The brand account and cash-only need nothing more.
  */
-export function paymentsStep(mode: PaymentsMode, a: AccountFlags | null | undefined): { done: boolean; detail: string } {
+export function paymentsStep(mode: PaymentsMode, a: (AccountFlags & { simulated?: boolean }) | null | undefined, liveStripe = false): { done: boolean; detail: string } {
   if (mode === "cash_only") return { done: true, detail: "Cash and gift cards only. Choose a Stripe account here to start taking cards." };
   if (mode === "brand") return { done: true, detail: "Cards settle in the brand's Stripe account and are paid out to the brand's bank." };
+  if (liveStripe && a?.simulated) return { done: false, detail: "The saved account is a simulator stand-in. Finish Payments here before this shop takes cards." };
   const state = accountState(a);
   const whose = mode === "entity" ? "the owner's" : "the shop's";
   if (state === "enabled") return { done: true, detail: `Taking cards; payouts go to ${whose} bank.` };

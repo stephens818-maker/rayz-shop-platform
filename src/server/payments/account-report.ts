@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { AccountState, accountState, takesCards } from "@/domain/connect";
+import { AccountState, cardsReady, shownAccountState } from "@/domain/connect";
 import type { OwnerEntityKind, PaymentsMode } from "@/db/schema";
 import type { ReportScope } from "@/server/reports";
+import { connectMode } from "./connect";
 
 export interface ShopAccountRow {
   shopId: string;
@@ -95,7 +96,7 @@ export async function shopAccountRows(s: ReportScope): Promise<ShopAccountRow[]>
     select sh.id "shopId", sh.name "shopName", oe.id "ownerId", coalesce(oe.name, 'No owner set') "ownerName", oe.kind "ownerKind",
       a.stripe_account_id "stripeAccountId", ea.stripe_account_id "ownerAccountId", sh.payments_mode "paymentsMode",
       sa.stripe_account_id "settlementAccountId", sa.charges_enabled "chargesEnabled", sa.payouts_enabled "payoutsEnabled", sa.details_submitted "detailsSubmitted",
-      sa.requirements_due "requirementsDue", sa.disabled_reason "disabledReason", sa.deauthorized_at "deauthorizedAt",
+      sa.requirements_due "requirementsDue", sa.disabled_reason "disabledReason", sa.deauthorized_at "deauthorizedAt", sa.simulated "simulated",
       coalesce(pay.charges, 0) "cardCharges",
       coalesce(pay.card, 0) - coalesce(ref.card, 0) "cardNetCents",
       coalesce(pay.brand, 0) - coalesce(ref.brand, 0) "brandSettledCents",
@@ -116,10 +117,10 @@ export async function shopAccountRows(s: ReportScope): Promise<ShopAccountRow[]>
     left join shop_payment_accounts a on a.shop_id = sh.id
     left join entity_payment_accounts ea on ea.owner_entity_id = sh.owner_entity_id
     left join lateral (
-      select x.stripe_account_id, x.charges_enabled, x.payouts_enabled, x.details_submitted, x.requirements_due, x.disabled_reason, x.deauthorized_at
-      from (select a.stripe_account_id, a.charges_enabled, a.payouts_enabled, a.details_submitted, a.requirements_due, a.disabled_reason, a.deauthorized_at where sh.payments_mode <> 'entity'
+      select x.stripe_account_id, x.charges_enabled, x.payouts_enabled, x.details_submitted, x.requirements_due, x.disabled_reason, x.deauthorized_at, x.simulated
+      from (select a.stripe_account_id, a.charges_enabled, a.payouts_enabled, a.details_submitted, a.requirements_due, a.disabled_reason, a.deauthorized_at, a.simulated where sh.payments_mode <> 'entity'
             union all
-            select ea.stripe_account_id, ea.charges_enabled, ea.payouts_enabled, ea.details_submitted, ea.requirements_due, ea.disabled_reason, ea.deauthorized_at where sh.payments_mode = 'entity') x
+            select ea.stripe_account_id, ea.charges_enabled, ea.payouts_enabled, ea.details_submitted, ea.requirements_due, ea.disabled_reason, ea.deauthorized_at, ea.simulated where sh.payments_mode = 'entity') x
     ) sa on true
     left join pay on pay.shop_id = sh.id
     left join ref on ref.shop_id = sh.id
@@ -133,8 +134,10 @@ export async function shopAccountRows(s: ReportScope): Promise<ShopAccountRow[]>
     requirementsDue: string[] | null;
     disabledReason: string | null;
     deauthorizedAt: Date | null;
+    simulated: boolean | null;
   })[];
-  return rows.map(({ settlementAccountId, chargesEnabled, payoutsEnabled, detailsSubmitted, requirementsDue, disabledReason, deauthorizedAt, ...r }) => {
+  const liveStripe = connectMode() === "stripe";
+  return rows.map(({ settlementAccountId, chargesEnabled, payoutsEnabled, detailsSubmitted, requirementsDue, disabledReason, deauthorizedAt, simulated, ...r }) => {
     const flags = settlementAccountId
       ? {
           chargesEnabled: !!chargesEnabled,
@@ -143,9 +146,10 @@ export async function shopAccountRows(s: ReportScope): Promise<ShopAccountRow[]>
           requirementsDue: requirementsDue ?? [],
           disabledReason,
           deauthorizedAt,
+          simulated: !!simulated,
         }
       : null;
-    return { ...r, state: accountState(flags), canCharge: takesCards(r.paymentsMode, flags), toAccountCents: r.cardNetCents - r.unroutedCardCents - r.processingFeesCents };
+    return { ...r, state: shownAccountState(flags, liveStripe), canCharge: cardsReady(r.paymentsMode, flags, liveStripe), toAccountCents: r.cardNetCents - r.unroutedCardCents - r.processingFeesCents };
   });
 }
 

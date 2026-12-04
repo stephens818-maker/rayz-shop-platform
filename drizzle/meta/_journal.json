@@ -1184,6 +1184,13 @@
       "when": 1796643780000,
       "tag": "core_0168_remove_dubuque_placeholders",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "7",
+      "when": 1796643840000,
+      "tag": "core_0169_close_test_tickets",
+      "breakpoints": true
     }
   ]
 }

@@ -97,6 +97,7 @@ import {
 import { CheckoutPrompts, type PromptsProps } from "./prompts";
 import { StripeCardEntry } from "./stripe-card";
 import { VoidOpenTicket } from "./void-open";
+import { ManagerPin, approvalReady, type ApprovalValue } from "../../sales/[id]/manager-pin";
 import { formatTime } from "@/lib/time";
 
 type Line = {
@@ -259,6 +260,10 @@ export function Pos(props: {
     customCharge?: boolean;
     waiveCardFee?: boolean;
   };
+  /** Open-ticket void: a manager's PIN when the person at the register can't void on their own. */
+  voidTicket?: { needsPin: boolean; approvers: { id: string; label: string }[] };
+  /** Who can approve a discount above this person's limit. */
+  discountApprovers?: { id: string; label: string; maxDiscountPct: number; limitCents: number | null }[];
   entry: EntryField[];
   reasons?: { discount: string[]; priceChange: string[] };
   handoff: { signature: boolean; unlock: "staff" | "manager" };
@@ -359,6 +364,7 @@ export function Pos(props: {
   );
   const [card, setCard] = useState<Card4 | null>(null);
   const [waive, setWaive] = useState({ on: false, reason: "" });
+  const [discountApproval, setDiscountApproval] = useState<ApprovalValue>({ staffId: "", pin: "" });
   const [cashTendered, setCashTendered] = useState<number | null>(null);
   const [rebookWeeks, setRebookWeeks] = useState<number | null>(
     r0?.rebookInWeeks ?? null,
@@ -437,7 +443,10 @@ export function Pos(props: {
       manual.type === "percent"
         ? Number(manual.value) || 0
         : toCents(manual.value);
-    if (mv > 0)
+    const overLimit =
+      !!props.perms.discount &&
+      !!manualDiscountProblem({ type: manual.type, value: mv }, priced, props.perms.maxDiscountPct, props.perms.maxDiscountCents ?? null);
+    if (mv > 0 && (!overLimit || approvalReady(true, discountApproval)))
       discounts.push({
         source: "manual",
         label: `Discount: ${manual.reason || "manager"}`,
@@ -488,6 +497,10 @@ export function Pos(props: {
         props.perms.maxDiscountCents ?? null,
       )
     : null;
+  const discountWho = (props.discountApprovers ?? []).filter(
+    (a) => !manualDiscountProblem({ type: manual.type, value: manualValue }, priced, a.maxDiscountPct, a.limitCents),
+  );
+  const discountApproved = !discountProblem || approvalReady(true, discountApproval);
   const preview = (
     method: "cash" | "card" | "none",
     funding: CardFunding | null,
@@ -815,6 +828,7 @@ export function Pos(props: {
           ticketPeople: props.people.map((p) => p.appointmentId),
           waiveCardFee: waive.on ? { reason: waive.reason } : null,
           desk: deskPin(),
+          discountApproval: discountProblem ? discountApproval : null,
         }),
       (d) => {
         const q = new URLSearchParams({ done: "1" });
@@ -873,12 +887,12 @@ export function Pos(props: {
   });
   const handToCustomer = () =>
     act(
-      () => handToCustomerAction(props.sale.id, handoffDraft()),
+      () => handToCustomerAction(props.sale.id, handoffDraft(), discountProblem ? discountApproval : null),
       (d) => window.location.replace(`/handoff/${d.id}`),
     );
   const sendToApp = () =>
     act(
-      () => sendToAppAction(props.sale.id, handoffDraft()),
+      () => sendToAppAction(props.sale.id, handoffDraft(), discountProblem ? discountApproval : null),
       (d) => {
         setMsg(
           d.notified
@@ -903,6 +917,7 @@ export function Pos(props: {
     props.perms.maxWaiverCents != null &&
     creditPreview.cardFeeWaivedCents > props.perms.maxWaiverCents;
   const ready =
+    discountApproved &&
     !(waive.on && !waive.reason.trim()) &&
     !waiverOver &&
     !waiting.length &&
@@ -966,7 +981,7 @@ export function Pos(props: {
         `${p.brand} ${p.name}`.toLowerCase().includes(productQ.toLowerCase()),
     )
     .slice(0, 12);
-  const canHandOff = !props.withClient && lines.length > 0 && !pending && waiting.length === 0;
+  const canHandOff = !props.withClient && lines.length > 0 && !pending && waiting.length === 0 && discountApproved;
   const tendersShown = base.primaryBaseCents > 0 && !split;
   useHotkeys({
     ...Object.fromEntries(
@@ -999,7 +1014,7 @@ export function Pos(props: {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <VoidOpenTicket saleId={props.sale.id} />
+          <VoidOpenTicket saleId={props.sale.id} needsPin={props.voidTicket?.needsPin} approvers={props.voidTicket?.approvers} />
           <Badge tone={props.payments.mode === "stripe" ? "violet" : "gray"}>
             {props.payments.mode === "stripe" ? "Stripe test mode" : "Payment simulator (no Stripe keys)"}
           </Badge>
@@ -1826,6 +1841,11 @@ export function Pos(props: {
                             .join(" and ")}`
                         : null)}
                   </div>
+                  {discountProblem && (
+                    <div className="col-span-2 sm:col-span-3">
+                      <ManagerPin approvers={discountWho.map((a) => ({ id: a.id, label: a.maxDiscountPct < 100 ? `${a.label} (up to ${a.maxDiscountPct}%)` : a.label }))} value={discountApproval} onChange={setDiscountApproval} what="this discount" />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2639,7 +2659,8 @@ export function Pos(props: {
                   !!props.withClient ||
                   lines.length === 0 ||
                   pending ||
-                  waiting.length > 0
+                  waiting.length > 0 ||
+                  !discountApproved
                 }
                 onClick={() => (setMsg(null), handToCustomer())}
                 data-testid="hand-to-customer"
@@ -2654,7 +2675,8 @@ export function Pos(props: {
                     !!props.withClient ||
                     lines.length === 0 ||
                     pending ||
-                    waiting.length > 0
+                    waiting.length > 0 ||
+                    !discountApproved
                   }
                   onClick={() => (setMsg(null), sendToApp())}
                   data-testid="send-to-app"

@@ -12,7 +12,7 @@ import {
   PayoutItem,
   SIMULATED_PAYOUT_SCHEDULE,
   accountState,
-  canCharge,
+  cardsReady,
   descriptorSuffix,
   parseFeeRate,
   processingFeeCents,
@@ -117,8 +117,7 @@ export async function chargeDestination(
 ): Promise<Destination> {
   const owner = shop.paymentsMode === "entity";
   const a = await settlementAccount(shop, tx);
-  if (!canCharge(a)) throw notReady(shop.name, a, owner);
-  if (connectMode() === "stripe" && a!.simulated) throw notReady(shop.name, null, owner);
+  if (!cardsReady(shop.paymentsMode, a, connectMode() === "stripe")) throw notReady(shop.name, a, owner);
   return { accountId: a!.stripeAccountId, applicationFeeCents: processingFeeCents(amountCents, feeSchedule()[entryMode]) };
 }
 

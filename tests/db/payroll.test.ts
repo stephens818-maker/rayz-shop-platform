@@ -91,7 +91,7 @@ describe("payroll period", () => {
     const v = (await run.buildPayroll(START, END))!;
     expect(v.mismatches.map((x) => [x.check, x.column])).toContainEqual(["export", "E_Cash Tips Recd_Dollars"]);
     const r = await run.approveAndLock(START, END, actor);
-    expect(r).toMatchObject({ error: expect.stringMatching(/don't reconcile/) });
+    expect(r).toMatchObject({ error: expect.stringMatching(/E_Cash Tips Recd_Dollars doesn't reconcile/) });
     expect(await m.db.db.select().from(m.schema.payrollRuns)).toEqual([]);
 
     for (const s of [a, b]) await run.setOverride(moline.id, START, s.id, "tips", null, "", actor);

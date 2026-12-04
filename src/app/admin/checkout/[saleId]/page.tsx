@@ -1,4 +1,5 @@
 import { flags } from "@/lib/flags";
+import { formatCents } from "@/lib/money";
 import { checkoutCoverage } from "@/server/memberships";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -6,6 +7,7 @@ import { CelebrationBanner } from "@/components/celebration";
 import { feeDisclosure } from "@/domain/checkout";
 import { taxDisplayOf } from "@/domain/receipt-tax";
 import { can, guardPage, limitsAt } from "@/server/auth/staff";
+import { approvers, discountApprovers, needsManager } from "@/server/manager-approval";
 import { shownBadges } from "@/server/badges";
 import { noteBriefs, noteViewer } from "@/server/client-notes";
 import { entryFields } from "@/server/client-entry";
@@ -26,7 +28,7 @@ import {
   terminal,
 } from "@/server/payments/processor";
 import { connectMode, settlementAccount } from "@/server/payments/connect";
-import { takesCards } from "@/domain/connect";
+import { cardsReady } from "@/domain/connect";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { terminalReaders } from "@/db/schema";
@@ -104,18 +106,16 @@ export default async function CheckoutPage({
     shownBadges(policy, [c.customer?.id]),
     shopDay([c.shop.id]),
   ]);
-  const people = (await ticketPeople(c.sale)).map((p) => (p.first ? { ...p, name: policy.name(p.first, p.last) } : p));
-  const memberCoverage = await checkoutCoverage(
-    [c.sale.customerId, ...people.map((p) => p.customerId)].filter((x): x is string => !!x),
-    c.shop.id,
-  );
-  const prompts = await promptsForTicket(saleId, {
-    roleId: ctx.staff.roleId,
-    actor: ctx.actor,
-  });
+  const voidPin = needsManager(ctx, "sales.void");
   const notesViewer = noteViewer(ctx, policy);
-  const briefs = await noteBriefs(notesViewer, [c.customer?.id ?? null]);
-  // Rewards of anyone else on a combined ticket can pay for it too (a household shares one balance).
+  const [voidList, discountList, people, prompts, briefs, coupons] = await Promise.all([
+    voidPin ? approvers(c.shop.id, "sales.void", ctx.staff.id) : [],
+    discountApprovers(c.shop.id),
+    ticketPeople(c.sale).then((rows) => rows.map((p) => (p.first ? { ...p, name: policy.name(p.first, p.last) } : p))),
+    promptsForTicket(saleId, { roleId: ctx.staff.roleId, actor: ctx.actor }),
+    noteBriefs(notesViewer, [c.customer?.id ?? null]),
+    ticketCoupons(c.sale),
+  ]);
   const others = [
     ...new Set(
       people
@@ -123,11 +123,14 @@ export default async function CheckoutPage({
         .filter((x): x is string => !!x && x !== c.customer?.id),
     ),
   ];
-  const otherBalances = loyalty?.enabled && c.config.loyalty.on
-    ? await Promise.all(
-        others.map(async (id) => ({ id, b: await loyaltyBalance(id) })),
-      )
-    : [];
+  const [memberCoverage, otherBalances] = await Promise.all([
+    checkoutCoverage(
+      [c.sale.customerId, ...people.map((p) => p.customerId)].filter((x): x is string => !!x),
+      c.shop.id,
+    ),
+    loyalty?.enabled && c.config.loyalty.on ? Promise.all(others.map(async (id) => ({ id, b: await loyaltyBalance(id) }))) : [],
+  ]);
+  // Rewards of anyone else on a combined ticket can pay for it too (a household shares one balance).
   const owners = new Set([loyalty?.ownerId].filter(Boolean));
   const otherRewards = otherBalances.flatMap(({ id, b }) => {
     if (!b.enabled || owners.has(b.ownerId)) return [];
@@ -153,9 +156,8 @@ export default async function CheckoutPage({
   ].filter(
     (p, i, a) => a.findIndex((x) => x.customerId === p.customerId) === i,
   );
-  const coupons = await ticketCoupons(c.sale);
   const ownerAccount = c.shop.paymentsMode === "entity";
-  const cards = takesCards(c.shop.paymentsMode, account) && !(connectMode() === "stripe" && !!account?.simulated);
+  const cards = cardsReady(c.shop.paymentsMode, account, connectMode() === "stripe");
   const noCards = cards
     ? null
     : c.shop.paymentsMode === "cash_only"
@@ -353,6 +355,8 @@ export default async function CheckoutPage({
           waiveCardFee: can(ctx, "pos.waive_card_fee"),
           reassign: can(ctx, "checkout.any"),
         }}
+        voidTicket={{ needsPin: voidPin, approvers: voidList.map((a) => ({ id: a.id, label: a.limitCents === null ? a.label : `${a.label} (up to ${formatCents(a.limitCents)})` })) }}
+        discountApprovers={discountList}
         entry={entryFields(policy)}
       />
     </>

@@ -1,7 +1,7 @@
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { entityPaymentAccounts, ownerEntities, shopPaymentAccounts, shops, staff } from "@/db/schema";
-import { AccountState, PAYMENTS_STEP_TITLE, accountState, paymentsStep, receiptBranding } from "@/domain/connect";
+import { AccountState, PAYMENTS_STEP_TITLE, paymentsStep, receiptBranding, shownAccountState } from "@/domain/connect";
 import { REQUIRED_FOR_LIVE, SUPPORTED_TIMEZONE, US_TIMEZONES, goLiveBlockers, slugProblem } from "@/domain/location-lifecycle";
 import { connectMode, feeSchedule } from "./payments/connect";
 
@@ -88,7 +88,8 @@ function buildSetup(shop: ShopRow, counts: SetupCounts, owner: OwnerRow | null, 
   const zone = US_TIMEZONES.find((z) => z.id === shop.timezone)?.label ?? shop.timezone;
   const barbers = counts.barbers;
   const settles = shop.paymentsMode === "entity" ? ownerAccount : account;
-  const state: AccountState = accountState(settles);
+  const liveStripe = connectMode() === "stripe";
+  const state: AccountState = shownAccountState(settles, liveStripe);
   const settings = `/admin/settings?shop=${shop.id}`;
   const steps: SetupStep[] = ([
     {
@@ -152,7 +153,7 @@ function buildSetup(shop: ShopRow, counts: SetupCounts, owner: OwnerRow | null, 
       detail: barbers ? `${barbers} barber${barbers === 1 ? "" : "s"} with weekly hours here` : "Add barbers and give them hours at this shop.",
       href: "/admin/staff",
     },
-    { key: "payments", title: PAYMENTS_STEP_TITLE, ...paymentsStep(shop.paymentsMode, settles) },
+    { key: "payments", title: PAYMENTS_STEP_TITLE, ...paymentsStep(shop.paymentsMode, settles, liveStripe) },
     {
       key: "booking",
       title: "Online booking",
@@ -233,7 +234,7 @@ export async function ownerEntityList() {
     return {
       ...o,
       account,
-      state: accountState(account),
+      state: shownAccountState(account, connectMode() === "stripe"),
       shops: shopRows.filter((s) => s.ownerEntityId === o.id).map((s) => ({ id: s.id, name: s.name, onOwnerAccount: s.paymentsMode === "entity" })),
     };
   });

@@ -27,6 +27,7 @@ import {
   deviceFromToken,
   kioskOperator,
   onShopTeam,
+  checkPin,
   punch,
   registerDevice,
   revokeDevice,
@@ -96,6 +97,8 @@ export async function punchAction(
     type: string;
     gps: { lat: number; lng: number; accuracyM: number | null } | null;
     photo: string | null;
+    /** Their own time clock PIN. With it, the punch counts without the front-desk clock. */
+    pin?: string;
     confirmTimeOff?: boolean;
     /** The front-desk QR code or NFC tag from the address this page was opened with. */
     proof?: { qr?: string; tag?: string };
@@ -112,6 +115,7 @@ export async function punchAction(
         type: PunchType,
         gps: Gps,
         photo: Photo,
+        pin: z.string().regex(/^\d{4,6}$/, "Enter your PIN.").optional(),
         confirmTimeOff: z.boolean().optional(),
         proof: z.object({ qr: z.string().max(200).optional(), tag: z.string().max(64).optional() }).optional(),
         cashTips: z.object({ cents: z.number().int().min(0).max(1_000_000), attest: z.boolean() }).nullish(),
@@ -119,6 +123,7 @@ export async function punchAction(
         ...BreakPlan,
       })
       .parse(input);
+    if (v.pin) await checkPin(ctx.staff.id, v.pin);
     const device = await thisDevice();
     const r = await punch({
       staffId: ctx.staff.id,
@@ -138,6 +143,7 @@ export async function punchAction(
       breakReasonId: v.breakReasonId ?? null,
       plannedMin: v.plannedMin ?? null,
       actor: ctx.actor,
+      pinChecked: !!v.pin,
     });
     refresh();
     const reply = await withWelcome(r, ctx.staff.id, ctx.actor, "clock");

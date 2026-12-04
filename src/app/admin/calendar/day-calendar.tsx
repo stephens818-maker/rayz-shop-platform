@@ -105,7 +105,7 @@ import { ContactClient } from "../customers/privacy";
 import { ServiceTimesBox } from "./service-times-panel";
 import { AppointmentMessages } from "./appointment-messages";
 import { ClientEntryFields, entryPayload, type EntryField, type EntryValues } from "@/components/client-entry-fields";
-import { formatTime } from "@/lib/time";
+import { formatTime, snapQuarterHour } from "@/lib/time";
 import { ClockInput } from "@/components/time-input";
 import { formatTimeOfDay } from "@/lib/time-parse";
 
@@ -153,14 +153,7 @@ function gridLines(
   return out.filter((m) => m % 60 !== 0);
 }
 
-/** A click lands on this barber's grid when it's inside a stretch they work; elsewhere on the quarter hour. */
-function snapToGrid(col: CalColumn, data: DayCalendarData, m: number) {
-  const st = stretches(col, data).find((x) => m >= x.start && m < x.end);
-  if (!st) return Math.floor(m / SNAP) * SNAP;
-  return (
-    st.start + Math.floor((m - st.start) / col.intervalMin) * col.intervalMin
-  );
-}
+/** A drag lands on a 15-minute mark from midnight. The barber's own interval still draws the row lines. */
 
 type Svc = {
   id: string;
@@ -213,13 +206,15 @@ export function ViewToggle({
   view,
   date,
   staffId,
+  shopId,
 }: {
   view: "day" | "week" | "list";
   date: string;
   staffId?: string | null;
+  shopId?: string | null;
 }) {
   const href = (v: "day" | "week" | "list") =>
-    `/admin/calendar?${new URLSearchParams({ ...(v !== "day" ? { view: v } : {}), date, ...(staffId && v !== "day" ? { staff: staffId } : {}) })}`;
+    `/admin/calendar?${new URLSearchParams({ ...(v !== "day" ? { view: v } : {}), date, ...(shopId ? { shop: shopId } : {}), ...(staffId && v !== "day" ? { staff: staffId } : {}) })}`;
   return (
     <div
       className="flex rounded-lg ring-1 ring-zinc-300"
@@ -446,7 +441,7 @@ export function DayCalendar({
   const clocked = data.columns.some(
     (c) => c.clock && (c.clock.worked.length > 0 || c.clock.status !== null),
   );
-  const go = (d: string) => router.push(`/admin/calendar?date=${d}`);
+  const go = (d: string) => router.push(`/admin/calendar?${new URLSearchParams({ date: d, shop: data.shop.id })}`);
   useHotkeys(
     {
       t: () => go(today),
@@ -512,6 +507,7 @@ export function DayCalendar({
             view="day"
             date={data.date}
             staffId={data.columns.length === 1 ? data.columns[0].id : null}
+            shopId={data.shop.id}
           />
           {canManage.walkins && (
             <LinkButton href="/admin/walk-ins" size="sm" className="h-9">
@@ -716,7 +712,7 @@ export function DayCalendar({
                   nowMin={nowMin}
                   hideCancelled={hideCancelled}
                   clocked={clocked}
-                  canClock={canManage.clock && (canManage.clockOthers || col.id === meId) && data.date === today}
+                  canClock={canManage.clock && (canManage.clockOthers || col.id === meId)}
                   selectedId={panel?.kind === "appt" ? panel.appt.id : null}
                   readOnly={othersReadOnly && col.id !== meId}
                   onAppt={(appt) => setPanel({ kind: "appt", col, appt })}
@@ -841,6 +837,7 @@ const COLUMN_PUNCH = { in: "Clock in", out: "Clock out", break_start: "Out to lu
 function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: string; label: string }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<{ state: string; next: (keyof typeof COLUMN_PUNCH)[]; since: string | null } | null>(null);
+  const [staffPin, setStaffPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const load = () =>
@@ -855,6 +852,7 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
     <div className="relative min-w-0">
       <button
         type="button"
+        data-testid="staff-clock"
         className="max-w-full truncate text-left text-sm font-semibold underline-offset-2 hover:underline"
         onClick={() => {
           const next = !open;
@@ -865,7 +863,7 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
         {label}
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-56 space-y-2 rounded-lg bg-white p-3 text-left shadow-lg ring-1 ring-zinc-200" data-testid="column-clock">
+        <div className="absolute left-0 top-full z-40 mt-1 w-56 space-y-2 rounded-lg bg-white p-3 text-left shadow-lg ring-1 ring-zinc-200" data-testid="column-clock">
           <div className="text-xs text-zinc-600">
             {status?.state === "working" && status.since
               ? `Clocked in since ${formatTime(status.since)}`
@@ -876,16 +874,18 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
                   : "Checking the clock…"}
           </div>
           {error && <p className="text-xs text-red-700">{error}</p>}
+          <Input type="password" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Their PIN" aria-label="Staff PIN" value={staffPin} onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, ""))} />
           <div className="grid grid-cols-1 gap-1">
             {(status?.next ?? []).map((t) => (
               <Button
                 key={t}
                 size="sm"
-                disabled={pending}
+                disabled={pending || staffPin.length < 4}
                 onClick={() =>
                   start(async () => {
-                    const r = await columnPunchAction({ staffId, shopId, type: t, desk: deskPin() });
+                    const r = await columnPunchAction({ staffId, shopId, type: t, staffPin, desk: deskPin() });
                     if (!r.ok) return setError(r.error);
+                    setStaffPin("");
                     setStatus({ state: r.data.state, next: r.data.next, since: r.data.since });
                     setError(null);
                   })
@@ -1017,7 +1017,7 @@ function Column({
     if (!host || !target) return null;
     const top = host.getBoundingClientRect().top;
     const minute = data.rangeStart + (clientY - top) / PX;
-    return snapToGrid(target, data, Math.round(minute - grabMin));
+    return snapQuarterHour(Math.round(minute - grabMin));
   };
   const dragLen = drag.active ? drag.active.appt.endMin - drag.active.appt.startMin : 0;
   const [slot, setSlot] = useState<{ start: number; end: number } | null>(null);
@@ -1026,7 +1026,7 @@ function Column({
     <div className="min-w-0 flex-1 border-r border-zinc-100 last:border-r-0" data-cal-col={col.id}>
       <div
         className={cx(
-          "sticky top-0 z-10 flex flex-col justify-center gap-0.5 border-b border-zinc-200 bg-white px-2",
+          "sticky top-0 z-30 flex flex-col justify-center gap-0.5 border-b border-zinc-200 bg-white px-2",
           clocked ? "h-16" : "h-11",
         )}
       >
@@ -1191,7 +1191,7 @@ function Column({
                 ⏱
               </span>
             )}
-            {blockLabel(b)}
+            {b.clock?.kind === "not_in" ? "Not clocked in" : blockLabel(b)}
             {b.clock?.open && (
               <span className="ml-1 font-normal opacity-70">
                 {b.clock.kind === "not_in"
@@ -1448,7 +1448,7 @@ function ClockLine({ clock }: { clock: CalClock }) {
         : "No punches"
       : s === "in" && clock.elsewhere
         ? `Clocked in at ${clock.elsewhere.shop ?? "another shop"}`
-        : `${LIVE_STATUS_LABEL[s]}${clock.sinceMin !== null && s !== "not_in" ? ` ${s === "break" ? "since " : ""}${label(clock.sinceMin)}` : ""}`;
+        : `${s === "not_in" ? "Not clocked in" : LIVE_STATUS_LABEL[s]}${clock.sinceMin !== null && s !== "not_in" ? ` ${s === "break" ? "since " : ""}${label(clock.sinceMin)}` : ""}`;
   const tone =
     s === "in"
       ? "bg-emerald-100 text-emerald-800 ring-emerald-300"
@@ -1885,6 +1885,8 @@ function ApptPanel({
   const [sent, setSent] = useState<{ ready: number; total: number } | null>(
     null,
   );
+  const [canceling, setCanceling] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
   const s = appt.status;
   const shown = shownBookingStatus(s, !!appt.times?.finished);
   const open = ["booked", "confirmed", "checked_in", "in_service"].includes(s);
@@ -2049,7 +2051,13 @@ function ApptPanel({
                 onClick={() =>
                   run(
                     () => sendToCheckoutAction(appt.id, deskPin()),
-                    (d) => setSent(d as { ready: number; total: number }),
+                    (d) => {
+                      const r = d as { saleId: string; ready: number; total: number };
+                      setSent(r);
+                      router.push(`/admin/checkout/${r.saleId}`);
+                    },
+                    undefined,
+                    { refresh: false },
                   )
                 }
               >
@@ -2095,17 +2103,37 @@ function ApptPanel({
                 No-show
               </Button>
             )}
-            {s !== "in_service" && (
-              <Button
-                variant="danger"
-                disabled={pending}
-                onClick={() => {
-                  if (confirm(`Cancel ${appt.customerName}'s appointment?`))
-                    run(() => setStatusAction(appt.id, "cancelled", deskPin()), onDone);
-                }}
-              >
+            {s !== "in_service" && !canceling && (
+              <Button variant="danger" disabled={pending} onClick={() => setCanceling(true)}>
                 Cancel
               </Button>
+            )}
+            {canceling && (
+              <div className="col-span-2 space-y-2">
+                <label className="block text-sm text-zinc-700">
+                  Reason
+                  <input
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder="Why is this cancelled?"
+                    maxLength={200}
+                    className="mt-1 h-9 w-full rounded-lg px-2 text-sm ring-1 ring-zinc-300"
+                    data-testid="cancel-reason"
+                  />
+                </label>
+                <div className="flex gap-2">
+                  <Button
+                    variant="danger"
+                    disabled={pending || !cancelReason.trim()}
+                    onClick={() => run(() => setStatusAction(appt.id, "cancelled", deskPin(), cancelReason.trim()), onDone)}
+                  >
+                    Cancel appointment
+                  </Button>
+                  <Button variant="ghost" disabled={pending} onClick={() => setCanceling(false)}>
+                    Keep it
+                  </Button>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -2140,7 +2168,7 @@ function ApptPanel({
             className="w-full"
             disabled={pending}
             onClick={() => {
-              if (confirm(`Clear ${appt.customerName}'s visit? It leaves the book.`)) run(() => setStatusAction(appt.id, "cancelled", deskPin()), onDone);
+              if (confirm(`Clear ${appt.customerName}'s visit? It leaves the book.`)) run(() => setStatusAction(appt.id, "cancelled", deskPin(), "Ticket voided"), onDone);
             }}
           >
             Clear visit

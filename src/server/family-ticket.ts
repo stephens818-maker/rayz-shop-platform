@@ -143,7 +143,7 @@ export async function lockOpenSale(tx: DBorTx, saleId: string) {
 export async function appointmentLines(saleId: string, appt: Pick<Appointment, "id" | "shopId" | "staffId">, tx: DBorTx) {
   const items = await tx.select().from(appointmentItems).where(eq(appointmentItems.appointmentId, appt.id));
   if (!items.length) return;
-  const menu = await shopCatalog(appt.shopId);
+  const menu = await shopCatalog(appt.shopId, {}, tx);
   await tx.insert(saleItems).values(
     items.map((i) => {
       const price = menu.find((s) => s.id === i.serviceId)?.priceCents ?? i.priceCents;

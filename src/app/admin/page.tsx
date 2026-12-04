@@ -46,7 +46,8 @@ import {
   guardPage,
   reasonViewer,
 } from "@/server/auth/staff";
-import { todayAlerts, viewerOf } from "@/server/today";
+import { viewerOf } from "@/server/today";
+import { AlertStream } from "./today/alert-stream";
 import { badgeCounts, shownBadges } from "@/server/badges";
 import { noteBriefs, noteViewer } from "@/server/client-notes";
 import { clientPolicy } from "@/server/client-privacy";
@@ -58,7 +59,6 @@ import { LiveRefresh } from "@/components/live-refresh";
 import { timesFor } from "@/server/service-times";
 import { ServiceTimer } from "./calendar/service-times-panel";
 import { SendToCheckoutButton } from "./checkout/send-to-checkout";
-import { TodayAlerts } from "./today/alerts";
 import { FrontDeskHome } from "./front-desk";
 import { byShop, salesSummary } from "@/server/reports";
 import { todayMilestones } from "@/server/milestones/views";
@@ -167,7 +167,6 @@ export default async function Dashboard({
     upcoming,
     waitlist,
     shopRows,
-    alerts,
     rangeCounts,
     payPeriods,
     policy,
@@ -224,7 +223,6 @@ export default async function Dashboard({
       shopIds.length > 1 && !ownSales
         ? byShop(scope)
         : Promise.resolve([]),
-      todayAlerts(viewerOf(ctx), now),
       isToday
         ? Promise.resolve(null)
         : countsWhere(
@@ -239,7 +237,7 @@ export default async function Dashboard({
       payPeriodPicker(shopIds, today),
       policyPromise,
     ]);
-  const [times, staffing, myDecisions, badges, badgeTally, noteBriefsFor, milestones, myRebookRate] = await Promise.all([
+  const [times, staffing, myDecisions, badges, badgeTally, noteBriefsFor, milestones, myRebookRate, clockShops] = await Promise.all([
     timesFor(
       upcoming.map((a) => a.id),
       now,
@@ -258,6 +256,7 @@ export default async function Dashboard({
     ),
     milestonesPromise,
     rebookPromise,
+    db.select({ id: shops.id, timeClock: shops.timeClock }).from(shops).where(inArray(shops.id, shopIds)),
   ]);
   const whosIn = shopIds
     .map((id) => ({
@@ -266,19 +265,8 @@ export default async function Dashboard({
       rows: staffing.filter((r) => r.shopId === id),
     }))
     .filter((s) => s.rows.length > 0);
-  const clockShops = whosIn.length
-    ? await db
-        .select({ id: shops.id, timeClock: shops.timeClock })
-        .from(shops)
-        .where(
-          inArray(
-            shops.id,
-            whosIn.map((s) => s.id),
-          ),
-        )
-    : [];
   const clocks = await liveClocks(
-    clockShops.map((s) => ({
+    clockShops.filter((s) => whosIn.some((w) => w.id === s.id)).map((s) => ({
       id: s.id,
       timeClock: s.timeClock,
       staffIds: staffing.filter((r) => r.shopId === s.id).map((r) => r.staffId),
@@ -299,7 +287,7 @@ export default async function Dashboard({
           ? `On break since ${at}`
           : d.status === "out"
             ? `Clocked out ${at}`
-            : "Not in yet";
+            : "Not clocked in";
     const flag =
       d.overdueMin !== null
         ? `${d.overdueMin}m past start`
@@ -411,7 +399,7 @@ export default async function Dashboard({
       {sp.denied && (
         <Notice tone="red">You don&apos;t have access to that page.</Notice>
       )}
-      <TodayAlerts alerts={alerts} multiShop={shopIds.length > 1} />
+      <AlertStream viewer={viewerOf(ctx)} multiShop={shopIds.length > 1} />
       {myDecisions.map((r) => (
         <Notice key={r.id} tone={r.status === "approved" ? "green" : "red"}>
           Your {r.reason.label.toLowerCase()} time off for {r.range} was{" "}

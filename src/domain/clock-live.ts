@@ -11,6 +11,14 @@ import { type ClockRules, type Interval, type PairProblemKind, type PunchLike, t
 
 export type LiveStatus = "in" | "break" | "out" | "not_in";
 
+/**
+ * Who can take a walk-in right now. The time clock is the source of truth: clocked in at this shop,
+ * not on a break, and not clocked in somewhere else. The weekly schedule is not.
+ */
+export function seatableNow(day: { status: LiveStatus | null; elsewhereShopId: string | null } | null | undefined): boolean {
+  return !!day && day.status === "in" && !day.elsewhereShopId;
+}
+
 export const LIVE_STATUS_LABEL: Record<LiveStatus, string> = { in: "Clocked in", break: "On break", out: "Clocked out", not_in: "Not in yet" };
 
 export type MissedKind = Exclude<PairProblemKind, "open_shift"> | "forgot_out";

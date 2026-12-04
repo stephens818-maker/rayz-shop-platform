@@ -28,7 +28,7 @@ export function WeekCalendar({ data, today, canPickBarber }: { data: WeekCalenda
   const router = useRouter();
   const [picked, setPicked] = useState<Picked | null>(null);
   const staff = data.barber?.id ?? null;
-  const go = (date: string, staffId = staff) => router.push(`/admin/calendar?${new URLSearchParams({ view: "week", date, ...(staffId ? { staff: staffId } : {}) })}`);
+  const go = (date: string, staffId = staff) => router.push(`/admin/calendar?${new URLSearchParams({ view: "week", date, shop: data.shop.id, ...(staffId ? { staff: staffId } : {}) })}`);
   const height = (data.rangeEnd - data.rangeStart) * PX;
   const top = (m: number) => (Math.max(m, data.rangeStart) - data.rangeStart) * PX;
   const h = (s: number, e: number) => Math.max(14, (Math.min(e, data.rangeEnd) - Math.max(s, data.rangeStart)) * PX);
@@ -68,7 +68,7 @@ export function WeekCalendar({ data, today, canPickBarber }: { data: WeekCalenda
               ›
             </button>
           </div>
-          <ViewToggle view="week" date={data.weekStart <= today && today <= last ? today : data.weekStart} staffId={staff} />
+          <ViewToggle view="week" date={data.weekStart <= today && today <= last ? today : data.weekStart} staffId={staff} shopId={data.shop.id} />
         </div>
       </div>
 

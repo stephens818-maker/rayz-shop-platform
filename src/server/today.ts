@@ -21,7 +21,7 @@ import {
   waitlistEntries,
 } from "@/db/schema";
 import type { PaymentsMode, ShopStatus } from "@/db/schema";
-import { takesCards } from "@/domain/connect";
+import { cardsReady } from "@/domain/connect";
 import type { ReasonViewer } from "@/domain/block-reasons";
 import { closedOn } from "@/domain/location-lifecycle";
 import { type Permission, reportView } from "@/domain/permissions";
@@ -53,6 +53,7 @@ import { refreshClockBlocks } from "./clock-blocks";
 import { clockFallout, liveClocks } from "./clock-live";
 import { suggestionsFor } from "./inventory/purchasing";
 import { locationSetups } from "./location-setup";
+import { connectMode } from "./payments/connect";
 import { unreadCount } from "./messaging";
 import { fillCandidatesFor, marketingConsent, rebookCandidatesFor } from "./outreach-campaigns";
 import { listRequests } from "./staff-time";
@@ -804,7 +805,8 @@ async function setupAlerts(c: Ctx): Promise<Alert[]> {
     if (c.has("payments.accounts")) {
       const live = c.shops.filter((s) => s.status === "live");
       const accounts = live.length ? await db.select().from(shopPaymentAccounts).where(inArray(shopPaymentAccounts.shopId, live.map((s) => s.id))) : [];
-      const notReady = live.filter((s) => s.paymentsMode !== "cash_only" && !takesCards(s.paymentsMode, accounts.find((a) => a.shopId === s.id)));
+      const liveStripe = connectMode() === "stripe";
+      const notReady = live.filter((s) => s.paymentsMode !== "cash_only" && !cardsReady(s.paymentsMode, accounts.find((a) => a.shopId === s.id), liveStripe));
       for (const s of notReady)
         out.push({
           key: `not_taking_cards:${s.id}:${c.today}`,

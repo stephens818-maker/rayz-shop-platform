@@ -27,6 +27,7 @@ const dayLabel = (d: string) =>
 
 export function AppointmentList(p: {
   shop: string;
+  shopId: string;
   rows: ListedAppointment[];
   date: string;
   days: 1 | 7;
@@ -43,6 +44,7 @@ export function AppointmentList(p: {
       `/admin/calendar?${new URLSearchParams({
         view: "list",
         date: n.date,
+        shop: p.shopId,
         ...(n.days === 7 ? { days: "7" } : {}),
         ...(n.status !== "all" ? { status: n.status } : {}),
         ...(n.staff ? { staff: n.staff } : {}),
@@ -94,7 +96,7 @@ export function AppointmentList(p: {
               ›
             </button>
           </div>
-          <ViewToggle view="list" date={p.date} staffId={p.staffId} />
+          <ViewToggle view="list" date={p.date} staffId={p.staffId} shopId={p.shopId} />
         </div>
       </div>
 

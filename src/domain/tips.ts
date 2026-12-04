@@ -126,6 +126,16 @@ export interface ShopTipSettings {
   defaultMethod: TipMethod;
 }
 
+/**
+ * core_0157 could not delete a refund row whose payout had already gone out, so it wrote an
+ * offsetting adjust (`core_0157:<refund id>`) and a shop absorption. Sales already subtract that
+ * refund, and payroll adds the absorption back. The adjust is only there so the ledger nets to the
+ * tip the barber kept. It is not a second tip.
+ */
+export function absorbedRefundOffset(reason: string | null | undefined): boolean {
+  return !!reason && reason.startsWith("core_0157:");
+}
+
 /** The card settlement delay when the shop hasn't set one. */
 export const DEFAULT_CARD_DELAY: Record<TipSchedule, number> = { end_of_night: 0, daily_delay: 2, weekly: 2, payroll: 0, manual: 0 };
 

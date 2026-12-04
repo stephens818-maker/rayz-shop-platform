@@ -184,7 +184,7 @@ describe("shop login", () => {
     const state = await actions.columnClockAction({ staffId: michelle.id, shopId: shop.id });
     expect(state.ok).toBe(true);
     if (!state.ok || !state.data.next.length) throw new Error("no punch available");
-    const punch = await actions.columnPunchAction({ staffId: michelle.id, shopId: shop.id, type: state.data.next[0], desk: pin });
+    const punch = await actions.columnPunchAction({ staffId: michelle.id, shopId: shop.id, type: state.data.next[0], staffPin: "1357", desk: pin });
     expect(punch.ok).toBe(true);
     const [punched] = await m.db.db
       .select()
@@ -192,7 +192,9 @@ describe("shop login", () => {
       .where(eq(m.schema.timePunches.staffId, michelle.id))
       .orderBy(m.drizzle.desc(m.schema.timePunches.at))
       .limit(1);
-    expect(punched.source).toBe("manager");
+    expect(punched.source).toBe("self");
+    expect(punched.method).toBe("none");
+    expect(punched.flags).not.toContain("manual");
     expect(punched.createdBy).toBe(michelle.id);
 
     const opened = await (await import("@/app/admin/drawer/actions")).openDrawerAction({ shopId: shop.id, date: m.time.todayLocal(), openingCents: 15000, desk: pin });

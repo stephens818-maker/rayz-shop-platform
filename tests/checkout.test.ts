@@ -58,6 +58,21 @@ describe("checkout: discounts and promo codes", () => {
     expect(t.lines.every((l) => l.netCents >= 0)).toBe(true);
   });
 
+  it("a 25% discount lowers the taxable service total, and the tax is on what is left", () => {
+    const t = computeCheckout({
+      lines: [cut],
+      discounts: [{ source: "manual", label: "25% off", type: "percent", value: 25, appliesTo: "all" }],
+      taxRates: iowa,
+      cardFee: fee,
+      tender: { method: "cash" },
+    });
+    expect(t.discountCents).toBe(825);
+    expect(t.serviceNetCents).toBe(2475);
+    expect(t.serviceTaxCents).toBe(173);
+    expect(t.lines[0].taxCents).toBe(173);
+    expect(t.totalCents).toBe(2475 + 173);
+  });
+
   it("splits a discount across lines so the parts add up exactly", () => {
     const t = computeCheckout({
       lines: [cut, beard],

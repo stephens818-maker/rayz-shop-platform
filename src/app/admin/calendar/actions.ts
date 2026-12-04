@@ -34,7 +34,7 @@ import { messageHistory } from "@/server/notification-history";
 import { assertShop as assertShopAccess, hasShop, requireInTenant } from "@/server/tenant";
 import { isValidLocalDate, localDateOf, zonedWallTime } from "@/lib/time";
 import { withDesk, type DeskPin } from "@/server/desk-pin";
-import { clockState, punchForStaff } from "@/server/time-clock";
+import { checkPin, clockState, punchForStaff } from "@/server/time-clock";
 import { loadStaffAccess } from "@/server/auth/access";
 
 /**
@@ -88,9 +88,9 @@ export async function appointmentReplyAction(id: string, body: string) {
 
 type Status = "confirmed" | "checked_in" | "in_service" | "completed" | "cancelled" | "no_show" | "booked";
 
-export async function setStatusAction(id: string, status: Status, pin?: DeskPin) {
+export async function setStatusAction(id: string, status: Status, pin?: DeskPin, reason?: string | null) {
   return safe(async () => {
-    await changeStatus(await withDesk(await requireStaff(), pin), id, status);
+    await changeStatus(await withDesk(await requireStaff(), pin), id, status, reason);
     return null;
   });
 }
@@ -290,8 +290,8 @@ export async function columnClockAction(input: { staffId: string; shopId: string
   });
 }
 
-/** Clock in, out to lunch, back from lunch, or clock out. A manager can punch for someone else. */
-export async function columnPunchAction(input: { staffId: string; shopId: string; type: z.infer<typeof Punch>; desk?: DeskPin }) {
+/** Clock in, out to lunch, back from lunch, or clock out. A manager can punch for someone else, with that person's PIN. */
+export async function columnPunchAction(input: { staffId: string; shopId: string; type: z.infer<typeof Punch>; staffPin: string; desk?: DeskPin }) {
   return safe(async () => {
     const ctx = await requireStaff();
     assertShopAccess(ctx, input.shopId);
@@ -299,6 +299,7 @@ export async function columnPunchAction(input: { staffId: string; shopId: string
     const desk = await withDesk(ctx, input.desk);
     const byId = desk.actor.staffId;
     if (!byId) throw forbidden("Enter your PIN.");
+    const staffId = z.uuid().parse(input.staffId);
     const access = ctx.staff.kind === "shop" ? await loadStaffAccess(byId) : null;
     const others = access ? access.isOwner || access.permissions.has("timeclock.edit_others") || access.permissions.has("timesheet.edit") : ctx.isOwner || can(ctx, "timeclock.edit_others") || can(ctx, "timesheet.edit");
     const self = input.staffId === byId;
@@ -307,7 +308,8 @@ export async function columnPunchAction(input: { staffId: string; shopId: string
       const canSelf = access ? access.permissions.has("timeclock.punch") || access.isOwner : can(ctx, "timeclock.punch");
       if (!canSelf) throw forbidden("You can't punch from the calendar.");
     }
-    const r = await punchForStaff({ actor: desk.actor, byStaffId: byId, staffId: z.uuid().parse(input.staffId), shopId: input.shopId, type });
+    await checkPin(staffId, z.string().regex(/^\d{4,6}$/).parse(input.staffPin));
+    const r = await punchForStaff({ actor: desk.actor, byStaffId: byId, staffId, shopId: input.shopId, type });
     if (r.kind !== "done" || !r.clock) throw new AppError("bad_request", "That punch needs a confirmation. Use the front-desk clock.");
     revalidatePath("/admin/timesheets");
     return { type: r.type, at: r.at.toISOString(), state: r.clock.state, next: r.clock.next, since: r.clock.since };

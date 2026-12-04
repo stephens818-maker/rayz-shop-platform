@@ -19,6 +19,7 @@ import { clientPolicy } from "@/server/client-privacy";
 import { checkEntry, fillEntry, type EntryDetails } from "@/server/client-entry";
 import { findOrCreateCustomer } from "@/server/customers";
 import { AppError, forbidden, notFound } from "@/server/errors";
+import { approvedDiscount, type Approval } from "@/server/manager-approval";
 import { sameHousehold } from "@/server/family";
 import { addAppointmentToTicket, removeAppointmentFromTicket, ticketAppointmentIds, ticketPeople } from "@/server/family-ticket";
 import { HandoffDraftInput, endHandoffFromCounter, startHandoff } from "@/server/handoff";
@@ -28,6 +29,18 @@ import { requireInTenant } from "@/server/tenant";
 import { inspectPaymentMethod, terminal } from "@/server/payments/processor";
 import type { StaffTip } from "@/domain/combined-checkout";
 import type { TipSplitMode } from "@/domain/handoff";
+
+/** A manager's PIN raises the discount cap to theirs. Without one, the person at the register keeps their own cap. */
+async function raisedDiscount(ctx: StaffContext, shopId: string, approval: Approval | null | undefined) {
+  const own = limitsAt(ctx, shopId).discountCents;
+  if (!approval?.staffId || !approval.pin) return { maxManualDiscountPct: ctx.maxDiscountPct, maxManualDiscountCents: own, actor: ctx.actor };
+  const who = await approvedDiscount(shopId, approval);
+  return {
+    maxManualDiscountPct: Math.max(ctx.maxDiscountPct, who.maxDiscountPct),
+    maxManualDiscountCents: own === null || who.limitCents === null ? null : Math.max(own, who.limitCents),
+    actor: { ...ctx.actor, approvedBy: { staffId: who.id, label: who.label } },
+  };
+}
 
 async function loadSale(ctx: StaffContext, saleId: string) {
   await requireInTenant(ctx, "sale", saleId);
@@ -214,6 +227,8 @@ export async function finalizeAction(input: {
   ticketPeople?: string[] | null;
   waiveCardFee?: { reason: string } | null;
   desk?: DeskPin | null;
+  /** A manager's PIN when the discount is over the person at the register's limit. */
+  discountApproval?: Approval | null;
 }) {
   return safe(async () => {
     const ctx = await withDesk(await requireStaff(), input.desk);
@@ -223,10 +238,11 @@ export async function finalizeAction(input: {
     if (input.manualDiscount && input.manualDiscount.value > 0 && !input.manualDiscount.reason.trim()) {
       throw new AppError("bad_request", "Add a reason for the discount");
     }
-    const r = await finalizeSale({ ...input, canOverridePrice: can(ctx, "pos.price_override"), canCustomCharge: can(ctx, "pos.custom_charge"), canWaiveCardFee: can(ctx, "pos.waive_card_fee"), waiveCardFee: input.waiveCardFee?.reason ? { reason: input.waiveCardFee.reason, byStaffId: ctx.staff.id } : null, maxManualDiscountPct: ctx.maxDiscountPct,
-      maxManualDiscountCents: limits.discountCents,
+    const cap = await raisedDiscount(ctx, sale.shopId, input.discountApproval);
+    const r = await finalizeSale({ ...input, canOverridePrice: can(ctx, "pos.price_override"), canCustomCharge: can(ctx, "pos.custom_charge"), canWaiveCardFee: can(ctx, "pos.waive_card_fee"), waiveCardFee: input.waiveCardFee?.reason ? { reason: input.waiveCardFee.reason, byStaffId: ctx.staff.id } : null, maxManualDiscountPct: cap.maxManualDiscountPct,
+      maxManualDiscountCents: cap.maxManualDiscountCents,
       maxCardFeeWaiverCents: limits.waiverCents,
-      actor: ctx.actor,
+      actor: cap.actor,
     });
     const rebook = r.rebooked && "code" in r.rebooked ? { code: r.rebooked.code, startsAt: r.rebooked.startsAt } : r.rebooked && "error" in r.rebooked ? { error: r.rebooked.error } : null;
     return { saleId: r.saleId, rewardsIssued: r.rewardsIssued, giftCards: r.issuedGiftCards, rebook, stockWarnings: r.stockWarnings };
@@ -247,19 +263,20 @@ export async function holdRetailAction(saleId: string, lines: { productId: strin
  * Turns this device to the client for the ticket as it stands: this browser is locked to the
  * customer screen (a signed cookie the middleware checks) until a staff PIN takes it back.
  */
-export async function handToCustomerAction(saleId: string, draft: HandoffDraftInput) {
+export async function handToCustomerAction(saleId: string, draft: HandoffDraftInput, discountApproval?: Approval | null) {
   return safe(async () => {
     const ctx = await requireStaff();
     const sale = await loadSale(ctx, saleId);
+    const cap = await raisedDiscount(ctx, sale.shopId, discountApproval);
     const h = await startHandoff(saleId, draft, {
-      actor: ctx.actor,
+      actor: cap.actor,
       staffId: ctx.staff.id,
       canDiscount: can(ctx, "pos.discount"),
       canOverridePrice: can(ctx, "pos.price_override"),
       canCustomCharge: can(ctx, "pos.custom_charge"),
       canWaiveCardFee: can(ctx, "pos.waive_card_fee"),
-      maxManualDiscountPct: ctx.maxDiscountPct,
-      maxManualDiscountCents: limitsAt(ctx, sale.shopId).discountCents,
+      maxManualDiscountPct: cap.maxManualDiscountPct,
+      maxManualDiscountCents: cap.maxManualDiscountCents,
       maxCardFeeWaiverCents: limitsAt(ctx, sale.shopId).waiverCents,
     });
     (await cookies()).set(HANDOFF_COOKIE, await handoffToken(h.id), {
@@ -274,19 +291,20 @@ export async function handToCustomerAction(saleId: string, draft: HandoffDraftIn
 }
 
 /** Sends the ticket as it stands to the client's phone to tip and pay in the app (C7). Ended from here like a customer screen. */
-export async function sendToAppAction(saleId: string, draft: HandoffDraftInput) {
+export async function sendToAppAction(saleId: string, draft: HandoffDraftInput, discountApproval?: Approval | null) {
   return safe(async () => {
     const ctx = await requireStaff();
     const sale = await loadSale(ctx, saleId);
+    const cap = await raisedDiscount(ctx, sale.shopId, discountApproval);
     const r = await sendToApp(saleId, draft, {
-      actor: ctx.actor,
+      actor: cap.actor,
       staffId: ctx.staff.id,
       canDiscount: can(ctx, "pos.discount"),
       canOverridePrice: can(ctx, "pos.price_override"),
       canCustomCharge: can(ctx, "pos.custom_charge"),
       canWaiveCardFee: can(ctx, "pos.waive_card_fee"),
-      maxManualDiscountPct: ctx.maxDiscountPct,
-      maxManualDiscountCents: limitsAt(ctx, sale.shopId).discountCents,
+      maxManualDiscountPct: cap.maxManualDiscountPct,
+      maxManualDiscountCents: cap.maxManualDiscountCents,
       maxCardFeeWaiverCents: limitsAt(ctx, sale.shopId).waiverCents,
     });
     revalidatePath(`/admin/checkout/${saleId}`);

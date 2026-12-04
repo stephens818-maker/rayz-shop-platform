@@ -228,9 +228,10 @@ export async function loadDayCalendar(
   cols.sort((a, b) => a.label.localeCompare(b.label));
   const ids = cols.map((c) => c.id);
   const now = new Date();
-  if (date === todayLocal(now)) await refreshClockBlocks(now, [shopId]);
+  const refreshing = date === todayLocal(now) ? refreshClockBlocks(now, [shopId]) : null;
+  if (refreshing) await refreshing;
 
-  const [blocks, elsewhere, items, ratings, punchTimes, badges, briefs] = await Promise.all([
+  const [blocks, elsewhere, items, ratings, punchTimes, badges, briefs, times, intervals, live, payCal, otherScheds, staffing, groups] = await Promise.all([
     ids.length
       ? db
           .select()
@@ -270,13 +271,22 @@ export async function loadDayCalendar(
         )
       : new Map<string, ShownBadge[]>(),
     notes ? noteBriefs(notes, apptRows.map((r) => r.a.customerId)) : new Map<string, NoteBrief>(),
+    timesFor(apptRows.map((r) => r.a.id)),
+    staffIntervals(shop, ids),
+    date <= todayLocal(now) ? liveClock(shop, date, ids, now) : null,
+    brandCalendar(),
+    ids.length
+      ? db
+          .select({ staffId: staffSchedules.staffId, startMin: staffSchedules.startMin, endMin: staffSchedules.endMin, shopId: shops.id, shop: shops.name })
+          .from(staffSchedules)
+          .innerJoin(shops, eq(shops.id, staffSchedules.shopId))
+          .where(and(inArray(staffSchedules.staffId, ids), eq(staffSchedules.weekday, wd), ne(staffSchedules.shopId, shopId)))
+      : [],
+    staffingFor([shopId], date, date, reasons, onlyStaffId ? [onlyStaffId] : null),
+    groupsForCalendar(apptRows.map((r) => r.a.groupId).filter((x): x is string => !!x)),
   ]);
   const punchAt = new Map(punchTimes.map((p) => [p.id, p.at]));
-  const times = await timesFor(apptRows.map((r) => r.a.id));
   const show = await reasonShower(reasons);
-
-  const intervals = await staffIntervals(shop, ids);
-  const live = date <= todayLocal(now) ? await liveClock(shop, date, ids, now) : null;
   const otherIds = [...new Set([...(live?.days.values() ?? [])].map((d) => d.elsewhereShopId).filter((x): x is string => !!x))];
   const otherNames = new Map(
     otherIds.length ? (await db.select({ id: shops.id, name: shops.name }).from(shops).where(inArray(shops.id, otherIds))).map((s) => [s.id, shopLabel(s.id, s.name)] as const) : [],
@@ -304,22 +314,13 @@ export async function loadDayCalendar(
     .map((b) => ({ ...b, endsAt: effectiveEnd(b, now), kind: clockKindOf(b.clockKey) ?? ("break" as const) }))
     .filter((b) => b.endsAt > now);
   const held = new Map(affectedBy(clockRows, apptRows.map((r) => r.a)).map((a) => [a.id, { kind: a.why, blockId: a.blockId }]));
-  const sheet = `?period=${payPeriodFor(date, await brandCalendar()).start}`;
+  const sheet = `?period=${payPeriodFor(date, payCal).start}`;
   const minOf = (id: string | null) => {
     const p = id ? punchAt.get(id) : undefined;
     return p ? clampDay(p, date) : null;
   };
   const stretchStarts = (spans: { startMin: number; endMin: number }[]) =>
     [...new Set(spans.flatMap((sp) => hours.filter((h) => h.openMin < sp.endMin && sp.startMin < h.closeMin).map((h) => Math.max(h.openMin, sp.startMin))))].sort((a, b) => a - b);
-
-  // Barbers working elsewhere today also show their other-shop schedule as "elsewhere".
-  const otherScheds = ids.length
-    ? await db
-        .select({ staffId: staffSchedules.staffId, startMin: staffSchedules.startMin, endMin: staffSchedules.endMin, shopId: shops.id, shop: shops.name })
-        .from(staffSchedules)
-        .innerJoin(shops, eq(shops.id, staffSchedules.shopId))
-        .where(and(inArray(staffSchedules.staffId, ids), eq(staffSchedules.weekday, wd), ne(staffSchedules.shopId, shopId)))
-    : [];
 
   const columns: CalColumn[] = cols.map((c) => {
     const spans = schedRows.filter((s) => s.staffId === c.id).map((s) => ({ startMin: s.startMin, endMin: s.endMin }));
@@ -397,7 +398,6 @@ export async function loadDayCalendar(
     };
   });
 
-  const staffing = await staffingFor([shopId], date, date, reasons, onlyStaffId ? [onlyStaffId] : null);
   const off = staffing
     .filter((r) => r.status === "off" || r.status === "partly_off" || r.pending || (r.hasTimeOff && r.status === "not_scheduled"))
     .map((r) => ({
@@ -423,7 +423,7 @@ export async function loadDayCalendar(
     rangeEnd: Math.ceil(Math.max(...ends) / 60) * 60,
     columns,
     off,
-    groups: await groupsForCalendar(apptRows.map((r) => r.a.groupId).filter((x): x is string => !!x)),
+    groups,
   };
 }
 

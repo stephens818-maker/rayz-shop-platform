@@ -7,7 +7,7 @@ import { formatDate, formatDateTime } from "@/lib/time";
 import { reportView } from "@/domain/permissions";
 import { type ClientCounts, type Pph, type PphRank, PPH_RANKS, RANK_LABEL, clientCountsOf, clientKey, clientsText, linePph, linesPph, pphOf, pphText, workedHoursOf } from "@/domain/pph";
 import { can, guardPage } from "@/server/auth/staff";
-import { approvalBlocked, approvalOf, approvalStatus, hoursOpenMessage, squireMissingMessage, payrollTrail, periodChoices, periodKey, preparersOf, RECORD_LABEL, SELF_APPROVAL, type ApprovalStatus, type PeriodChoice, type ApprovalView, type BlockView, type PayrollView } from "@/server/payroll/run";
+import { approvalBlocked, approvalOf, approvalStatus, hoursOpenMessage, mismatchBlocked, squireMissingMessage, payrollTrail, periodChoices, periodKey, preparersOf, RECORD_LABEL, SELF_APPROVAL, type ApprovalStatus, type PeriodChoice, type ApprovalView, type BlockView, type PayrollView } from "@/server/payroll/run";
 import { ReportFilters, locationProps } from "../../reports/filters";
 import { type PayrollRangeParams, payrollRange, payrollRangeQuery, runFileQuery } from "./range";
 import { RangeNotices } from "./range-notices";
@@ -239,7 +239,7 @@ function Report({
       {!review && <ApprovalNotice view={view} approval={approval} status={status} preparers={preparers} />}
       {view.locked === "all" ? null : view.mismatches.length ? (
         <Card>
-          <CardHeader title={review ? "Totals don't reconcile" : "Totals don't reconcile: approval is blocked"} subtitle={`Every total has to equal the sum of its rows, each shop's export has to add up to the report, and the Locations totals to the shops.${view.tips.mismatches.length ? " Each employee's tips in the file have to match their tips and payouts (the W-2 tip check)." : ""} Tolerance: $0.00.`} />
+          <CardHeader title={review ? "Totals don't reconcile" : `${mismatchBlocked(view.mismatches)}: approval is blocked`} subtitle={`Every total has to equal the sum of its rows, each shop's export has to add up to the report, and the Locations totals to the shops.${view.tips.mismatches.length ? " Each employee's tips in the file have to match their tips and payouts (the W-2 tip check)." : ""} Tolerance: $0.00.`} />
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-red-50 text-left text-xs text-red-800">

@@ -21,5 +21,5 @@ export function useAction() {
       if (done) toast(done);
       if (o?.refresh !== false) router.refresh();
     });
-  return { pending, error, setError, run };
+  return { pending, error, setError, run, router };
 }

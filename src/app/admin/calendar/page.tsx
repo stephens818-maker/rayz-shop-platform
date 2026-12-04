@@ -60,7 +60,7 @@ export default async function CalendarPage({
   }
   const shopName = ctx.shops.find((s) => s.id === shopId)?.name ?? "This shop";
   const shops = ctx.assignedShops.filter((s) => s.status !== "archived");
-  const dayQuery = date === today ? "" : `&date=${date}`;
+  const dayQuery = `${date === today ? "" : `&date=${date}`}${sp.view === "list" || sp.view === "week" ? `&view=${sp.view}` : ""}`;
   const switcher = shops.length > 1 && (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Shop">
       <span className="mr-1 text-sm font-semibold text-zinc-900">{shopName}</span>
@@ -93,6 +93,7 @@ export default async function CalendarPage({
         {header}
         <AppointmentList
           shop={list.shop}
+          shopId={shopId}
           rows={list.rows}
           date={date}
           days={days}

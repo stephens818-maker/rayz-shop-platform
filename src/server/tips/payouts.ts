@@ -4,6 +4,7 @@ import { db, DBorTx, Tx } from "@/db";
 import { cashDrawers, payGroups, paymentTransfers, payrollRuns, sales, shops, staff, tipAbsorptions, tipLedger, tipPayoutBatches, tipPayouts, type TipBatchKind, type TipHoldKind, type TipPayoutStatus } from "@/db/schema";
 import { instantDestination, storedExternalAccounts } from "@/domain/banking";
 import {
+  absorbedRefundOffset,
   BrandTipPolicy,
   InstantFeePayer,
   METHOD_LABEL,
@@ -914,6 +915,7 @@ export async function payrollTipSplit(shopIds: readonly string[], start: LocalDa
       staffId: tipLedger.staffId,
       kind: tipLedger.kind,
       amountCents: tipLedger.amountCents,
+      reason: tipLedger.reason,
       payoutId: tipLedger.payoutId,
       method: tipPayouts.method,
       status: tipPayouts.status,
@@ -947,6 +949,10 @@ export async function payrollTipSplit(shopIds: readonly string[], start: LocalDa
     .groupBy(tipAbsorptions.shopId, tipAbsorptions.staffId);
   for (const a of absorbed) out.set(`${a.staffId}|${a.shopId}`, { ...empty(), absorbedCents: a.cents, lateAbsorbedCents: a.late });
   for (const r of rows) {
+    // Jessica's $7.60 (ticket 14858): the refund row stayed, the offsetting adjust puts the ledger
+    // back, and the absorption is what payroll adds after sales subtract the refund. Counting the
+    // adjust as well puts that tip in the iSolved file twice.
+    if (r.kind === "adjust" && absorbedRefundOffset(r.reason)) continue;
     const k = `${r.staffId}|${r.shopId}`;
     const v = out.get(k) ?? empty();
     if (r.kind === "adjust") v.adjustCents += r.amountCents;

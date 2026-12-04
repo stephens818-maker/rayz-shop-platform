@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { staff, staffShops, timePunches } from "@/db/schema";
-import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, type PunchFlag, type PunchType } from "@/domain/time-clock";
+import { FLAG_LABEL, METHOD_LABEL, PUNCH_LABEL, punchBadges, type PunchType } from "@/domain/time-clock";
 import { todayLocal, type LocalDate } from "@/lib/time";
 import { can, canAny } from "@/server/auth/staff";
 import { forbidden, notFound } from "@/server/errors";
@@ -57,6 +57,7 @@ function appSheet(v: TimesheetView) {
             flags: sh.flags.map((f) => ({ key: f, label: FLAG_LABEL[f] })),
             methods: sh.methods.map((m) => METHOD_LABEL[m as keyof typeof METHOD_LABEL] ?? m),
             edited: sh.edited,
+            by: sh.by,
           })),
         })),
       problems: s.problems,
@@ -113,7 +114,7 @@ export async function teamTimecard(ctx: StaffAppContext, staffId: string, period
   const p = await chosenPeriod(period, today);
   const sheet = appSheet(await timesheetView(staffId, p.start, ctx.shopIds));
   const punches = await db
-    .select({ id: timePunches.id, shopId: timePunches.shopId, type: timePunches.type, at: timePunches.at, method: timePunches.method, source: timePunches.source, flags: timePunches.flags, voidedAt: timePunches.voidedAt, editedAt: timePunches.editedAt })
+    .select({ id: timePunches.id, shopId: timePunches.shopId, type: timePunches.type, at: timePunches.at, method: timePunches.method, source: timePunches.source, flags: timePunches.flags, voidedAt: timePunches.voidedAt, editedAt: timePunches.editedAt, createdBy: timePunches.createdBy, note: timePunches.note })
     .from(timePunches)
     .where(and(eq(timePunches.staffId, staffId), inArray(timePunches.shopId, [...ctx.shopIds]), gte(timePunches.at, new Date(p.startsAt.getTime() - DAY_MS)), lt(timePunches.at, new Date(p.endsAt.getTime() + DAY_MS))))
     .orderBy(asc(timePunches.at));
@@ -123,18 +124,26 @@ export async function teamTimecard(ctx: StaffAppContext, staffId: string, period
     periods: await periodsOf(today, p.start),
     ...sheet,
     shops: sheet.shops.map((s) => ({ ...s, canApprove: canApprove && !s.locked && !s.approval.managerAt, canEdit: canEdit && !s.locked })),
-    punches: punches.map((x) => ({
+    punches: punches.map((x) => {
+      const shown = punchBadges(
+        { type: x.type as PunchType, source: x.source, staffId, createdBy: x.createdBy, editedAt: x.editedAt, note: x.note, flags: x.flags ?? [] },
+        sheet.label,
+      );
+      const ownMethod = shown.self && (x.method === "none" || x.method === "manager");
+      return {
       id: x.id,
       shopId: x.shopId,
       type: x.type,
       typeLabel: PUNCH_LABEL[x.type as PunchType],
       at: x.at.toISOString(),
-      method: METHOD_LABEL[x.method as keyof typeof METHOD_LABEL] ?? x.method,
+      method: ownMethod ? shown.self : (METHOD_LABEL[x.method as keyof typeof METHOD_LABEL] ?? x.method),
+      by: shown.self,
       frontDesk: x.source === "kiosk",
-      flags: (x.flags as PunchFlag[]).filter((f) => f in FLAG_LABEL).map((f) => ({ key: f, label: FLAG_LABEL[f] })),
+      flags: shown.flags.map((f) => ({ key: f, label: FLAG_LABEL[f] })),
       voided: !!x.voidedAt,
-      edited: !!x.editedAt || x.source === "manager",
-    })),
+      edited: !shown.self && (!!x.editedAt || x.source === "manager"),
+    };
+    }),
   };
 }
 

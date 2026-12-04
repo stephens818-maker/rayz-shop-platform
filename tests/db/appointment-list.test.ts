@@ -47,6 +47,23 @@ beforeAll(async () => {
   });
 });
 
+/** A plain cancel stays on the list. A visit whose only ticket is voided does not. */
+const notCleared = sql`and not (
+  status = 'cancelled' and exists (
+    select 1 from sales vs where vs.status = 'voided' and (
+      vs.appointment_id = appointments.id
+      or exists (select 1 from sale_appointments sa where sa.sale_id = vs.id and sa.appointment_id = appointments.id)
+      or exists (select 1 from sale_items si where si.sale_id = vs.id and si.appointment_id = appointments.id)
+    )
+  ) and not exists (
+    select 1 from sales ns where ns.status <> 'voided' and (
+      ns.appointment_id = appointments.id
+      or exists (select 1 from sale_appointments sa where sa.sale_id = ns.id and sa.appointment_id = appointments.id)
+      or exists (select 1 from sale_items si where si.sale_id = ns.id and si.appointment_id = appointments.id)
+    )
+  )
+)`;
+
 const countSql = async (from: string, days: number, extra = sql``) =>
   (
     await rows<{ n: number }>(sql`select count(*)::int n from appointments where shop_id = ${coralville} and sample = false
@@ -58,21 +75,21 @@ describe("the appointment list", () => {
     const day = await list.loadAppointmentList(coralville, busy as never, 1, { staffId: null, status: "all", privacy: FULL });
     expect(day.rows.length).toBeGreaterThan(0);
     expect(day.rows.some((r) => r.code === "REALDAY14")).toBe(true);
-    expect(day.rows.length).toBe(await countSql(busy, 1, sql`and status <> 'cancelled'`));
+    expect(day.rows.length).toBe(await countSql(busy, 1, notCleared));
     const hidden = (await rows<{ n: number }>(sql`select count(*)::int n from appointments where shop_id = ${coralville} and sample = true`))[0].n;
     expect(hidden).toBeGreaterThan(0);
     expect(day.rows.every((r, i) => i === 0 || day.rows[i - 1].date < r.date || (day.rows[i - 1].date === r.date && day.rows[i - 1].startMin <= r.startMin))).toBe(true);
     const week = await list.loadAppointmentList(coralville, busy as never, 7, { staffId: null, status: "all", privacy: FULL });
-    expect(week.rows.length).toBe(await countSql(busy, 7, sql`and status <> 'cancelled'`));
+    expect(week.rows.length).toBe(await countSql(busy, 7, notCleared));
     const done = await list.loadAppointmentList(coralville, busy as never, 7, { staffId: null, status: "completed", privacy: FULL });
     expect(done.rows.length).toBe(await countSql(busy, 7, sql`and status = 'completed'`));
     expect(done.rows.every((r) => r.status === "completed")).toBe(true);
     const missed = await list.loadAppointmentList(coralville, busy as never, 7, { staffId: null, status: "missed", privacy: FULL });
-    expect(missed.rows.every((r) => r.status === "no_show")).toBe(true);
-    expect(missed.rows.length).toBe(await countSql(busy, 7, sql`and status = 'no_show'`));
+    expect(missed.rows.every((r) => r.status === "no_show" || r.status === "cancelled")).toBe(true);
+    expect(missed.rows.length).toBe(await countSql(busy, 7, sql`and status in ('no_show', 'cancelled') ${notCleared}`));
     const one = day.rows[0].staffId;
     const mine = await list.loadAppointmentList(coralville, busy as never, 7, { staffId: one, status: "all", privacy: FULL });
-    expect(mine.rows.length).toBe(await countSql(busy, 7, sql`and staff_id = ${one} and status <> 'cancelled'`));
+    expect(mine.rows.length).toBe(await countSql(busy, 7, sql`and staff_id = ${one} ${notCleared}`));
   });
 
   it("masks last names as the calendar does", async () => {
@@ -103,6 +120,6 @@ describe("the appointment list", () => {
     const mgr = await open("/admin/calendar", {}, { view: "list", date: busy, days: "7" }, grab);
     expect(mgr.kind).toBe("ok");
     expect(Array.isArray(seen.barbers)).toBe(true);
-    expect(seen.rows!.length).toBe(await countSql(busy, 7));
+    expect(seen.rows!.length).toBe(await countSql(busy, 7, notCleared));
   });
 });

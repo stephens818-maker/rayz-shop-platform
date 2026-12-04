@@ -9,11 +9,14 @@ import {
   AccountFlags,
   PAYMENTS_MODES,
   descriptorSuffix,
+  payoutBankLine,
   payoutScheduleLabel,
   paymentsStep,
   receiptBranding,
   statementDescriptorProblem,
   summarizePayout,
+  cardsReady,
+  shownAccountState,
   takesCards,
 } from "@/domain/connect";
 import { LocationDraft, draftDefaults } from "@/domain/location-draft";
@@ -42,12 +45,25 @@ describe("payments mode", () => {
     expect(takesCards("cash_only", enabled)).toBe(false);
   });
 
+  it("a simulated account and a live Stripe server are not taking cards, on checkout and on setup", () => {
+    const sim = { ...enabled, simulated: true };
+    expect(cardsReady("connected", sim, false)).toBe(true);
+    expect(shownAccountState(sim, false)).toBe("enabled");
+    expect(cardsReady("connected", sim, true)).toBe(false);
+    expect(shownAccountState(sim, true)).toBe("onboarding");
+    expect(cardsReady("connected", enabled, true)).toBe(true);
+    expect(shownAccountState(enabled, true)).toBe("enabled");
+  });
+
   it("the go-live step waits for charges_enabled on the shop's own account, not for payouts", () => {
     expect(paymentsStep("connected", null)).toMatchObject({ done: false });
     expect(paymentsStep("connected", flags({ requirementsDue: ["external_account"] }))).toMatchObject({ done: false });
     expect(paymentsStep("connected", flags({ detailsSubmitted: true }))).toMatchObject({ done: false });
     expect(paymentsStep("connected", flags({ chargesEnabled: true, detailsSubmitted: true, requirementsDue: ["external_account"] })).done).toBe(true);
     expect(paymentsStep("connected", enabled)).toMatchObject({ done: true, detail: expect.stringMatching(/payouts go to the shop's bank/) });
+    expect(payoutBankLine("connected", "Coralville", "Ray'z Corporate")).toBe("To Coralville's bank");
+    expect(payoutBankLine("entity", "Coralville", "Ray'z Corporate")).toBe("To Ray'z Corporate's bank");
+    expect(payoutBankLine("brand", "Coralville", "Ray'z Corporate")).toBe("To the brand's bank");
     expect(paymentsStep("brand", null)).toMatchObject({ done: true });
     expect(paymentsStep("cash_only", null)).toMatchObject({ done: true, detail: expect.stringMatching(/Cash and gift cards only/) });
   });

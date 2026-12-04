@@ -912,6 +912,60 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-04: appointment list, cancel reason, checkout open, and the 15-minute drag
+
+No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. Ticket #14870 was not voided, and no demo rows were deleted. No money rows were edited. Stripe charge logic is unchanged.
+
+The appointment list was empty on a shop you had switched to, because List, the day arrows, and the week arrows dropped `?shop=`. Those links keep the shop. A plain cancel shows again under All and under Cancelled and no-shows. A visit whose only ticket is voided stays off every filter (the void report and the audit log still have it). Sample rows stay hidden.
+
+Cancel on the calendar asks for a reason and stores it on the visit and in the audit log. Clear visit after a void still uses "Ticket voided" and does not ask.
+
+A walk-in with a barber picked sits with that barber. If that barber is not free, they go on the waitlist instead of the least-loaded person. The confirmation names the barber on the visit.
+
+Send to checkout opens that ticket. Checkout loads the approvers, prompts, notes, and coupons together, then membership and the other rewards together. The sale page loads the ticket, the tenant check, and the client policy together. Today's alerts stream in after the rest of Today, and the calendar loads its day, clock, and staffing together. These cuts were not timed against the 1 second target on the live preview. The morning page still builds every section on a cold load. The payroll report still reads live figures.
+
+A void that collected nothing says "Voided before payment (nothing collected)" on the sale and on the receipt. The stored void amount is unchanged. A void that refunds money still says it went back to that tender.
+
+Payouts use the same payments mode as Location setup. A shop on its own account says "To Coralville's bank", not "To Ray'z Corporate's bank". Owner account and brand account still name those banks. `/book/coralville` says "Pay at the shop" because the website never takes a card. Card-on-file is only the staff app, and only when that barber's "book without payment" is off (it defaults to on). Online pay on the website was left off.
+
+A calendar drag snaps to 15 minutes from midnight, so a 10:30 visit stays at 10:30 instead of the barber's 30- or 60-minute grid. A staff move on a quarter hour is allowed. Online booking still uses the barber's grid.
+
+### 2026-12-03: walk-ins follow the clock, and a self punch names who clocked in
+
+No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. No money rows were edited.
+
+A walk-in now seats only someone the time clock says is at this shop and not on a break. That person can take one even outside their scheduled hours. Jessica clocked in before her hours is seated instead of "Nobody is free", and seating her from the waitlist no longer comes back as "That time was just taken". Delaney and Makenna, when they are not clocked in, are not on the walk-in buttons or in the Seat list. The board still shows them as not clocked in. An appointment or a block still holds the chair. Online booking is unchanged.
+
+A punch the person made themselves reads "Clocked in by Michelle" (or the same for out and breaks). That includes a punch already stored from the calendar or the team list, which used to say "Added by a manager". That wording is only for a punch a manager entered or later edited. The audit still names who punched.
+
+Still queued, not in this run: speed, the appointment list, cancel reason, receipt wording, and the rest of the Round 12 medium items.
+
+### 2026-12-02: manager PIN on void and discounts, the clock, and Jessica's $7.60
+
+No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. No money rows were edited.
+
+Voiding an open ticket now asks for a manager the same way a refund does: pick the manager, then their PIN. The desk PIN still only says who is at the register. A shop login, and anyone without void, cannot void until that PIN is entered.
+
+A discount over the person's limit (a front desk at 10% entering 25%) no longer prices in and then disappears at payment. The register asks for a manager whose limit covers it. Once that PIN is accepted, the discount stays on the ticket through payment, the customer screen, and the receipt. Tax is on the discounted service total (a $33.00 cut at 25% is $24.75, Iowa 7% tax $1.73).
+
+Clocking someone in from the calendar takes that person's PIN, so an owner cannot clock Jessica in with none. On Time clock, Clock in takes the signed-in person's PIN and works without the front-desk device. The page also has a team list (who is clocked in, on a break, or out) for a shop login and for anyone who can clock others; punching from that list takes the person's PIN. A barber who is clocked in is on the walk-in board and in the Seat list even when they are outside their scheduled hours. Someone who is not clocked in still shows as not clocked in and is not seatable.
+
+The Oct 18–31 payroll block was one total: Coralville, Jessica, E_Cash Tips Recd_Dollars, $294.95 in the iSolved file against $287.35 in the tip ledger. Ticket 14858's $7.60 was refunded, the shop absorbed it, and core_0157 left both an offsetting ledger adjust and the absorption. Sales already subtract the refund and payroll adds the absorption back, so the adjust was a second $7.60. That offset is no longer counted as a tip. The blocked-approval line now names the column and, when there is only one, the shop and why.
+
+Still queued, not in this run: send-to-checkout opening the ticket directly, void receipt wording, demo ticket 14870, card status on Coralville and online booking, cancelled visits on the appointment list, cancel reason, drag to another barber, the quick walk-in name, the appointment list showing 0, and speed.
+
+### 2026-12-01: checkout hang, card status, and the clock
+
+New migration `core_0169_close_test_tickets`. Next is `core_0170`. `core_0167` and `core_0168` are left as they ran. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added.
+
+Send to checkout was opening the ticket on one connection and then reading the menu, the shop, and the tax rates on a second. On Vercel that second connection never started, because the pool had one slot and the transaction was holding it, so the page sat until the function was killed. Those reads now use the same transaction. Through the Neon pooler a warm instance may hold four connections, and a statement is cancelled after 15 seconds.
+
+Checkout, the customer screen, setup, and payouts now share one answer for whether a shop can take a card. A `sim_acct_` account counts only while this server has no Stripe keys. With Stripe configured, that stand-in is not "Taking card payments".
+
+Clicking a staff name on the calendar opens their clock (Clock in, Out to lunch, In from lunch, Clock out) on any day, not only today. A person who is not clocked in is labeled that once. A shift that is still open counts on the timesheet day through now, and the period total is at least the sum of those days, so a running day is not left at 0.01 h.
+
+`core_0169` closes visits `NRGY5PC3KJ` and `FUTNO0TIP`, and open sale number 14866, only when the ticket has no payments. An open ticket is voided the same way the desk voids one. A ticket that already took a payment is left alone.
+
 ### 2026-11-21: no placeholder barbers at Dubuque
 
 New migration `core_0168_remove_dubuque_placeholders`. Next is `core_0169`. `core_0167` is left as it ran. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added.
