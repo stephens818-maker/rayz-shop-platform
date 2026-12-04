@@ -107,22 +107,15 @@ export default async function CheckoutPage({
     shopDay([c.shop.id]),
   ]);
   const voidPin = needsManager(ctx, "sales.void");
-  const [voidList, discountList, people] = await Promise.all([
+  const notesViewer = noteViewer(ctx, policy);
+  const [voidList, discountList, people, prompts, briefs, coupons] = await Promise.all([
     voidPin ? approvers(c.shop.id, "sales.void", ctx.staff.id) : [],
     discountApprovers(c.shop.id),
     ticketPeople(c.sale).then((rows) => rows.map((p) => (p.first ? { ...p, name: policy.name(p.first, p.last) } : p))),
+    promptsForTicket(saleId, { roleId: ctx.staff.roleId, actor: ctx.actor }),
+    noteBriefs(notesViewer, [c.customer?.id ?? null]),
+    ticketCoupons(c.sale),
   ]);
-  const memberCoverage = await checkoutCoverage(
-    [c.sale.customerId, ...people.map((p) => p.customerId)].filter((x): x is string => !!x),
-    c.shop.id,
-  );
-  const prompts = await promptsForTicket(saleId, {
-    roleId: ctx.staff.roleId,
-    actor: ctx.actor,
-  });
-  const notesViewer = noteViewer(ctx, policy);
-  const briefs = await noteBriefs(notesViewer, [c.customer?.id ?? null]);
-  // Rewards of anyone else on a combined ticket can pay for it too (a household shares one balance).
   const others = [
     ...new Set(
       people
@@ -130,11 +123,14 @@ export default async function CheckoutPage({
         .filter((x): x is string => !!x && x !== c.customer?.id),
     ),
   ];
-  const otherBalances = loyalty?.enabled && c.config.loyalty.on
-    ? await Promise.all(
-        others.map(async (id) => ({ id, b: await loyaltyBalance(id) })),
-      )
-    : [];
+  const [memberCoverage, otherBalances] = await Promise.all([
+    checkoutCoverage(
+      [c.sale.customerId, ...people.map((p) => p.customerId)].filter((x): x is string => !!x),
+      c.shop.id,
+    ),
+    loyalty?.enabled && c.config.loyalty.on ? Promise.all(others.map(async (id) => ({ id, b: await loyaltyBalance(id) }))) : [],
+  ]);
+  // Rewards of anyone else on a combined ticket can pay for it too (a household shares one balance).
   const owners = new Set([loyalty?.ownerId].filter(Boolean));
   const otherRewards = otherBalances.flatMap(({ id, b }) => {
     if (!b.enabled || owners.has(b.ownerId)) return [];
@@ -160,7 +156,6 @@ export default async function CheckoutPage({
   ].filter(
     (p, i, a) => a.findIndex((x) => x.customerId === p.customerId) === i,
   );
-  const coupons = await ticketCoupons(c.sale);
   const ownerAccount = c.shop.paymentsMode === "entity";
   const cards = cardsReady(c.shop.paymentsMode, account, connectMode() === "stripe");
   const noCards = cards

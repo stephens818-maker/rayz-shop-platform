@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ReceiptBrandingSchema, receiptBranding } from "@/domain/connect";
-import { barberFirstName, cardLabel, receiptConsent, receiptEmail, receiptListSms, receiptSms, tenderLabel } from "@/domain/receipts";
+import { barberFirstName, cardLabel, movementLine, movementWords, receiptConsent, receiptEmail, receiptListSms, receiptSms, tenderLabel } from "@/domain/receipts";
 
 const base = { channel: "sms" as const, optedOut: false, optedIn: false, chosenForSale: false };
 
@@ -34,6 +34,10 @@ describe("receipt wording", () => {
     expect(cardLabel("amex", "4111111111111111")).toBe("Amex");
     expect(tenderLabel({ method: "gift_card" })).toBe("Gift card");
     expect(tenderLabel({ method: "cash" })).toBe("Cash");
+    expect(movementLine("void", "cash", 0)).toBe("Voided before payment (nothing collected)");
+    expect(movementWords("void", "cash", 0)).toBe("Voided before payment (nothing collected)");
+    expect(movementLine("void", "cash", 3300)).toBe("Voided to cash");
+    expect(movementLine("refund", "card", 0)).toBe("Refund to card");
   });
 
   it("uses the barber's first name", () => {

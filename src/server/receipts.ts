@@ -22,6 +22,7 @@ import {
   receiptListEmail,
   receiptListSms,
   receiptSms,
+  movementWords,
   tenderLabel,
 } from "@/domain/receipts";
 import { TOKEN_SHAPE, hashToken, newRebookToken } from "@/domain/rebook-token";
@@ -91,6 +92,7 @@ export async function receiptData(saleId: string, tx: DBorTx = db, now = new Dat
       })()
     : null;
   const review = brand.reviewUrl ? await reviewTiming(saleId, now, tx) : null;
+  const collectedCents = pays.reduce((a, p) => a + p.amountCents, 0);
   const refundedCents = refs.reduce((a, r) => a + r.amountCents, 0);
   const people = await receiptPeople(sale, items, tx);
   const payerIds = [...new Set(pays.map((p) => p.payerCustomerId).filter((x): x is string => !!x))];
@@ -129,8 +131,13 @@ export async function receiptData(saleId: string, tx: DBorTx = db, now = new Dat
     tenders: pays.map((p) => ({ label: labelOf(p), cents: p.amountCents })),
     refunds: refs.map((r) => {
       const p = pays.find((x) => x.id === r.paymentId);
+      const unpaidVoid = r.kind === "void" && collectedCents <= 0;
       const to = p ? labelOf(p) : r.method.replace("_", " ");
-      return { label: r.kind === "void" ? `Voided, back to ${to}` : `Refunded to ${to}`, cents: r.amountCents, at: r.createdAt };
+      return {
+        label: p && !unpaidVoid ? (r.kind === "void" ? `Voided, back to ${to}` : `Refunded to ${to}`) : movementWords(r.kind, r.method, collectedCents),
+        cents: unpaidVoid ? 0 : r.amountCents,
+        at: r.createdAt,
+      };
     }),
     refundedCents,
     disclosures: (pricing.disclosures ?? []).map((x) => creditCardFeeWording(x)),

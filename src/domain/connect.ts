@@ -33,6 +33,17 @@ export const PAYMENTS_MODE_LABEL: Record<PaymentsMode, string> = {
 
 export const PAYMENTS_MODE_SHORT: Record<PaymentsMode, string> = { connected: "Own account", entity: "Owner account", brand: "Brand account", cash_only: "Cash only" };
 
+/**
+ * Where this shop's card money is paid out, in the same words as the mode on Location setup.
+ * A shop on its own account pays its own bank, even when the owner is Ray'z Corporate.
+ */
+export function payoutBankLine(mode: PaymentsMode, shopName: string, ownerName: string | null): string {
+  if (mode === "cash_only") return "Cash only";
+  if (mode === "brand") return "To the brand's bank";
+  if (mode === "entity") return `To ${ownerName?.trim() || "the owner"}'s bank`;
+  return `To ${shopName}'s bank`;
+}
+
 export const PAYMENTS_MODE_HINT: Record<PaymentsMode, string> = {
   entity:
     "For an owner with several shops under one business (a franchisee, or a corporate LLC). Stripe onboards the owner once (legal details, tax ID, bank); every shop of theirs on this setting settles and pays out there.",

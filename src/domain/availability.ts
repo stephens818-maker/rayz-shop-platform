@@ -391,6 +391,15 @@ export function squeezeCheck(input: DayAvailabilityInput, staffId: string, start
 }
 
 /**
+ * Who a walk-in sits with. A picked barber is that barber, or nobody (the waitlist) when they
+ * aren't free. "Next available" is the least-loaded free barber. Never someone else than the pick.
+ */
+export function walkInChoice(preferred: string | null | undefined, free: string[], appointments: BusyAppointment[], date: LocalDate): string | null {
+  if (preferred) return free.includes(preferred) ? preferred : null;
+  return pickBarber(free, appointments, date);
+}
+
+/**
  * "Any barber": pick the barber with the fewest booked minutes that day (spreads the load),
  * breaking ties by stable ordering so results are deterministic.
  */

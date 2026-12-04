@@ -31,6 +31,10 @@ export function existingWallTime(date: LocalDate, minutesAfterMidnight: number):
   return dt.hour * 60 + dt.minute === minutesAfterMidnight % (24 * 60) ? dt : null;
 }
 
+/** Calendar drags land here. Charles, Nov 12: 15 minutes, the same as Squire, not the barber's booking interval. */
+export const SNAP_MIN = 15;
+export const snapQuarterHour = (min: number) => Math.floor(min / SNAP_MIN) * SNAP_MIN;
+
 export function startOfLocalDay(date: LocalDate): Date {
   return DateTime.fromISO(date, { zone: SHOP_TZ }).startOf("day").toJSDate();
 }

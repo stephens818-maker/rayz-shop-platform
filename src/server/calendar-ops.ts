@@ -55,9 +55,9 @@ export async function staffOpenings(ctx: StaffContext, input: { shopId: string; 
 export type StaffStatus = "confirmed" | "checked_in" | "in_service" | "completed" | "cancelled" | "no_show" | "booked";
 
 /** A status change on one appointment they may change; setAppointmentStatus audits it. */
-export async function changeStatus(ctx: StaffContext, id: string, status: StaffStatus) {
+export async function changeStatus(ctx: StaffContext, id: string, status: StaffStatus, reason?: string | null) {
   await changeableAppt(ctx, id);
-  await setAppointmentStatus(id, status, ctx.actor);
+  await setAppointmentStatus(id, status, ctx.actor, new Date(), reason);
 }
 
 /** Finish: the end of the service. Their own, or anyone's with checkout for anyone. */

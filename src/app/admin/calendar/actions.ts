@@ -88,9 +88,9 @@ export async function appointmentReplyAction(id: string, body: string) {
 
 type Status = "confirmed" | "checked_in" | "in_service" | "completed" | "cancelled" | "no_show" | "booked";
 
-export async function setStatusAction(id: string, status: Status, pin?: DeskPin) {
+export async function setStatusAction(id: string, status: Status, pin?: DeskPin, reason?: string | null) {
   return safe(async () => {
-    await changeStatus(await withDesk(await requireStaff(), pin), id, status);
+    await changeStatus(await withDesk(await requireStaff(), pin), id, status, reason);
     return null;
   });
 }

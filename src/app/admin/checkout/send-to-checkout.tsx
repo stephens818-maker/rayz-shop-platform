@@ -30,7 +30,7 @@ export function SendToCheckoutButton({ appointmentId, readyAt }: { appointmentId
             const r = await sendToCheckoutAction(appointmentId, deskPin());
             if (!r.ok) return setError(r.error);
             setDone(r.data);
-            router.refresh();
+            router.push(`/admin/checkout/${r.data.saleId}`);
           })
         }
       >

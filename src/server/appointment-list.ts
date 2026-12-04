@@ -14,7 +14,8 @@ export const LIST_STATUSES = {
   all: null,
   upcoming: ["booked", "confirmed", "checked_in", "in_service"],
   completed: ["completed"],
-  missed: ["no_show"],
+  /** Cancelled and no-shows. A visit whose only ticket is voided stays off this list. */
+  missed: ["no_show", "cancelled"],
 } as const;
 export type ListStatus = keyof typeof LIST_STATUSES;
 export const isListStatus = (s: string | undefined): s is ListStatus => !!s && s in LIST_STATUSES;
@@ -78,8 +79,7 @@ export async function loadAppointmentList(
         o.staffId ? eq(appointments.staffId, o.staffId) : undefined,
         statusWhere,
         bookedForReal,
-        // A cancel, a void, or Clear visit leaves the list. The row stays for reports and the void log.
-        ne(appointments.status, "cancelled"),
+        // A void or Clear visit leaves every filter. A plain cancel stays, under All and under Cancelled and no-shows.
         sql`not (${onlyVoidedTicket})`,
       ),
     )

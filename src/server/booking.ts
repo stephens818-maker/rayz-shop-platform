@@ -31,6 +31,7 @@ import {
   isSlotFree,
   onSlotGrid,
   pickBarber,
+  walkInChoice,
   squeezeCheck,
   totalDuration,
   walkInSlotFree,
@@ -47,7 +48,7 @@ import { shopClockSettings } from "@/domain/time-clock";
 import { trailingBuffer } from "@/domain/timing";
 import { appointmentCode } from "@/lib/ids";
 import { formatPhone, normalizePhone } from "@/lib/phone";
-import { LocalDate, addDays, endOfLocalDay, existingWallTime, formatTime, localDateOf, minutesToLabel, startOfLocalDay, todayLocal, toZoned } from "@/lib/time";
+import { LocalDate, addDays, endOfLocalDay, existingWallTime, formatTime, localDateOf, localMinutesOf, minutesToLabel, startOfLocalDay, todayLocal, toZoned } from "@/lib/time";
 import { Actor, audit } from "./audit";
 import { EffectiveService, getShop, resolveStaffRef, servicesByIds, shopBarbers } from "./catalog";
 import { CustomerInput, findOrCreateCustomer } from "./customers";
@@ -784,6 +785,9 @@ export async function moveInTx(
       if (!check.ok) throw new AppError("slot_unavailable", `Can't squeeze in: ${check.reason.charAt(0).toLowerCase()}${check.reason.slice(1)}`);
       if (check.bypasses.length) squeeze = check.bypasses;
       free = staffIds;
+    } else if (!opts.byCustomer && localMinutesOf(start) % 15 === 0) {
+      // The desk snaps a drag to 15 minutes, even when this barber's booking grid is 30 or 60.
+      free = staffIds.filter((id) => isSlotFree(day, id, t));
     } else {
       const onGrid = staffIds.filter((id) => onSlotGrid(day, t, id));
       if (!onGrid.length) {
@@ -846,7 +850,7 @@ async function hasLiveTicket(appointmentId: string) {
   return !!line;
 }
 
-export async function setAppointmentStatus(id: string, status: keyof typeof TRANSITIONS, actor: Actor, now = new Date()) {
+export async function setAppointmentStatus(id: string, status: keyof typeof TRANSITIONS, actor: Actor, now = new Date(), reason?: string | null) {
   const a = await db.query.appointments.findFirst({ where: eq(appointments.id, id) });
   if (!a) throw notFound("Appointment");
   if (status === "checked_in" || status === "in_service" || status === "completed") {
@@ -865,6 +869,8 @@ export async function setAppointmentStatus(id: string, status: keyof typeof TRAN
   const clearingVoided = status === "cancelled" && (a.status === "completed" || a.status === "in_service");
   if (clearingVoided && (await hasLiveTicket(id))) throw new AppError("conflict", "This visit has a ticket. Void the ticket before clearing the visit.");
   if (!clearingVoided && !TRANSITIONS[a.status]?.includes(status)) throw new AppError("conflict", `Can't move from ${a.status} to ${status}`);
+  const why = reason?.trim().slice(0, 200) || null;
+  if (status === "cancelled" && !clearingVoided && !why) throw new AppError("bad_request", "Add a reason for cancelling");
   if (status === "in_service") return startService(id, actor, now);
   try {
     await db.transaction(async (tx) => {
@@ -876,9 +882,10 @@ export async function setAppointmentStatus(id: string, status: keyof typeof TRAN
           completedAt: status === "completed" ? now : a.completedAt,
           cancelledAt: status === "cancelled" ? now : a.cancelledAt,
           cancelledBy: status === "cancelled" ? "staff" : a.cancelledBy,
+          cancelReason: status === "cancelled" ? (why ?? a.cancelReason) : a.cancelReason,
         })
         .where(eq(appointments.id, id));
-      await audit(actor, `appointment.${status}`, "appointment", id, { from: a.status }, a.shopId, tx);
+      await audit(actor, `appointment.${status}`, "appointment", id, { from: a.status, ...(status === "cancelled" ? { reason: why } : {}) }, a.shopId, tx);
       if (status === "checked_in") {
         await recordArrival(id, actor, tx, now);
         await queueStaffAlert("arrived", id, { actorStaffId: actor.staffId, now }, tx);
@@ -927,12 +934,12 @@ export async function quickWalkIn(input: {
   const clocked = await clockedInNow(shop, ids, now);
   const day = await loadDayInput(shop, localDateOf(now), { durationMin: service.durationMin, staffIds: ids, plans, now, staffOverride: true });
   const free = ids.filter((id) => walkInSlotFree(day, id, start.getTime(), clocked));
+  const staffId = walkInChoice(input.preferredStaffId, free, day.appointments, localDateOf(now));
   const [firstName, ...rest] = (known ? `${known.firstName} ${known.lastName ?? ""}` : input.name).trim().split(/\s+/);
   if (!firstName) throw new AppError("bad_request", "Add the client's name");
   const customer = { firstName, lastName: rest.join(" ") || null, phone: input.phone || null };
 
-  if (free.length) {
-    const staffId = pickBarber(free, day.appointments, localDateOf(now))!;
+  if (staffId) {
     const appt = await createAppointment({
       shopRef: shop.id,
       serviceId: service.id,

@@ -10,7 +10,7 @@ import { progressLabel } from "@/domain/loyalty";
 import { formatCents, formatRate } from "@/lib/money";
 import { formatPhone } from "@/lib/phone";
 import { creditCardFeeWording, feeLabel } from "@/domain/checkout";
-import { personHeading } from "@/domain/receipts";
+import { movementLine, personHeading } from "@/domain/receipts";
 import { formatDateTime, localDateOf } from "@/lib/time";
 import { can, guardPage, ratingViewer } from "@/server/auth/staff";
 import { clientPolicy } from "@/server/client-privacy";
@@ -34,9 +34,12 @@ export default async function SalePage({ params, searchParams }: { params: Promi
   const { id } = await params;
   const sp = await searchParams;
   const ctx = await guardPage("/admin/sales/[id]");
-  if (!(await inTenant(ctx, "sale", id))) notFound();
-  const sale = await db.query.sales.findFirst({ where: eq(sales.id, id) });
-  if (!sale) notFound();
+  const [allowed, sale, policy] = await Promise.all([
+    inTenant(ctx, "sale", id),
+    db.query.sales.findFirst({ where: eq(sales.id, id) }),
+    clientPolicy(ctx),
+  ]);
+  if (!allowed || !sale) notFound();
   if (sale.staffId !== ctx.staff.id && !can(ctx, "sales.view") && !can(ctx, "checkout.any")) redirect("/admin?denied=1");
   if (sale.status === "open") redirect(`/admin/checkout/${id}`);
   const [shop, items, pays, refs, barber, customer, rebooked] = await Promise.all([
@@ -48,7 +51,6 @@ export default async function SalePage({ params, searchParams }: { params: Promi
     sale.customerId ? db.query.customers.findFirst({ where: eq(customers.id, sale.customerId) }) : null,
     sp.rebook ? db.query.appointments.findFirst({ where: eq(appointments.code, sp.rebook) }) : null,
   ]);
-  const policy = await clientPolicy(ctx);
   const receipt = receiptBranding(shop?.receipt);
   const payerIds = [...new Set(pays.map((p) => p.payerCustomerId).filter((x): x is string => !!x))];
   const [loyalty, rateable, ratingMap, screen, receiptState, printed, payerRows] = await Promise.all([
@@ -79,7 +81,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
   const reversible = manager && (["paid", "partially_refunded"].includes(sale.status) || awaiting.length > 0);
   const reassignPin = needsManager(ctx, "sales.reassign");
   const mayReassign = !sale.isImported && ["paid", "partially_refunded", "refunded"].includes(sale.status) && (can(ctx, "sales.reassign") || worksTickets);
-  const [refundable, refundApprovers, voidApprovers, reassignApprovers, shopBarbers, moves] = await Promise.all([
+  const [refundable, refundApprovers, voidApprovers, reassignApprovers, shopBarbers, moves, mergedInto] = await Promise.all([
     reversible ? refundableState(id) : null,
     reversible && refundLimit !== null ? approvers(sale.shopId, "sales.refund", ctx.staff.id) : [],
     reversible && sale.status === "paid" && voidLimit !== null ? approvers(sale.shopId, "sales.void", ctx.staff.id) : [],
@@ -93,6 +95,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
           .orderBy(asc(staff.displayLabel))
       : [],
     reassignments(id),
+    sale.mergedIntoSaleId ? db.query.sales.findFirst({ where: eq(sales.id, sale.mergedIntoSaleId), columns: { id: true, number: true } }) : null,
   ]);
 
   const refundItems = (refundable?.items ?? []).map((i) => ({
@@ -106,7 +109,6 @@ export default async function SalePage({ params, searchParams }: { params: Promi
     person: personOf.get(i.id) ?? null,
     giftCardBalances: i.giftCards.filter((g) => g.status === "active").map((g) => (g.reload ? Math.min(g.balanceCents, i.unitPriceCents) : g.balanceCents)).sort((a, b) => b - a),
   }));
-  const mergedInto = sale.mergedIntoSaleId ? await db.query.sales.findFirst({ where: eq(sales.id, sale.mergedIntoSaleId), columns: { id: true, number: true } }) : null;
   return (
     <div className="mx-auto max-w-4xl">
       {mergedInto && (
@@ -272,10 +274,13 @@ export default async function SalePage({ params, searchParams }: { params: Promi
                   </td>
                 </tr>
               ))}
-              {refs.map((r) => (
+              {refs.map((r) => {
+                const collected = pays.reduce((n, p) => n + p.amountCents, 0);
+                const unpaidVoid = r.kind === "void" && collected <= 0;
+                return (
                 <tr key={r.id} className="text-red-700">
                   <td>
-                    {r.kind === "void" ? "Voided" : "Refund"} to {r.method.replace("_", " ")}
+                    {movementLine(r.kind, r.method, collected)}
                     {r.source === "stripe_dashboard" ? " (Stripe dashboard)" : ""}: {r.reason}
                     {r.awaitingLines && (
                       <span className="block text-[11px] text-amber-700" data-testid="awaiting-lines">
@@ -283,9 +288,10 @@ export default async function SalePage({ params, searchParams }: { params: Promi
                       </span>
                     )}
                   </td>
-                  <td className="text-right">-{formatCents(r.amountCents)}</td>
+                  <td className="text-right">{unpaidVoid ? "—" : `-${formatCents(r.amountCents)}`}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           {(pricing.disclosures ?? []).length > 0 && (

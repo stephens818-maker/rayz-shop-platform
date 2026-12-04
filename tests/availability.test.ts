@@ -7,6 +7,7 @@ import {
   isSlotFree,
   onSlotGrid,
   pickBarber,
+  walkInChoice,
   totalDuration,
 } from "@/domain/availability";
 import { existingWallTime, zonedWallTime } from "@/lib/time";
@@ -265,6 +266,13 @@ describe("review P3#34: the app and the database agree on what holds the chair",
 
   it("time already worked still counts as load when spreading 'any barber' bookings", () => {
     expect(pickBarber(["michelle", "makenna"], [done], "2026-10-19")).toBe("makenna");
+  });
+
+  it("a picked walk-in sits with that barber, never the least loaded one", () => {
+    const jessicaBusy = { ...done, staffId: "jessica" };
+    expect(walkInChoice("jessica", ["jessica", "delaney"], [jessicaBusy], "2026-10-19")).toBe("jessica");
+    expect(walkInChoice("jessica", ["delaney"], [], "2026-10-19")).toBeNull();
+    expect(walkInChoice(null, ["jessica", "delaney"], [jessicaBusy], "2026-10-19")).toBe("delaney");
   });
 });
 

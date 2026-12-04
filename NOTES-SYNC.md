@@ -912,6 +912,24 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-04: appointment list, cancel reason, checkout open, and the 15-minute drag
+
+No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. Ticket #14870 was not voided, and no demo rows were deleted. No money rows were edited. Stripe charge logic is unchanged.
+
+The appointment list was empty on a shop you had switched to, because List, the day arrows, and the week arrows dropped `?shop=`. Those links keep the shop. A plain cancel shows again under All and under Cancelled and no-shows. A visit whose only ticket is voided stays off every filter (the void report and the audit log still have it). Sample rows stay hidden.
+
+Cancel on the calendar asks for a reason and stores it on the visit and in the audit log. Clear visit after a void still uses "Ticket voided" and does not ask.
+
+A walk-in with a barber picked sits with that barber. If that barber is not free, they go on the waitlist instead of the least-loaded person. The confirmation names the barber on the visit.
+
+Send to checkout opens that ticket. Checkout loads the approvers, prompts, notes, and coupons together, then membership and the other rewards together. The sale page loads the ticket, the tenant check, and the client policy together. Today's alerts stream in after the rest of Today, and the calendar loads its day, clock, and staffing together. These cuts were not timed against the 1 second target on the live preview. The morning page still builds every section on a cold load. The payroll report still reads live figures.
+
+A void that collected nothing says "Voided before payment (nothing collected)" on the sale and on the receipt. The stored void amount is unchanged. A void that refunds money still says it went back to that tender.
+
+Payouts use the same payments mode as Location setup. A shop on its own account says "To Coralville's bank", not "To Ray'z Corporate's bank". Owner account and brand account still name those banks. `/book/coralville` says "Pay at the shop" because the website never takes a card. Card-on-file is only the staff app, and only when that barber's "book without payment" is off (it defaults to on). Online pay on the website was left off.
+
+A calendar drag snaps to 15 minutes from midnight, so a 10:30 visit stays at 10:30 instead of the barber's 30- or 60-minute grid. A staff move on a quarter hour is allowed. Online booking still uses the barber's grid.
+
 ### 2026-12-03: walk-ins follow the clock, and a self punch names who clocked in
 
 No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. No money rows were edited.

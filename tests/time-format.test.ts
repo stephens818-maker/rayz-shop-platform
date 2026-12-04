@@ -12,6 +12,7 @@ import {
   hhmmLabel,
   localStampLabel,
   minutesToLabel,
+  snapQuarterHour,
   setTimeFormat,
   timePattern,
   zonedWallTime,
@@ -24,6 +25,15 @@ afterEach(() => {
 });
 
 const at = (min: number) => zonedWallTime("2026-10-27", min).toJSDate();
+
+describe("calendar drag", () => {
+  it("snaps to 15 minutes, so 10:30 stays 10:30", () => {
+    expect(snapQuarterHour(10 * 60 + 30)).toBe(10 * 60 + 30);
+    expect(snapQuarterHour(10 * 60 + 44)).toBe(10 * 60 + 30);
+    expect(snapQuarterHour(10 * 60 + 45)).toBe(10 * 60 + 45);
+    expect(snapQuarterHour(11 * 60)).toBe(11 * 60);
+  });
+});
 
 describe("time format", () => {
   it("defaults to 12-hour with AM and PM, never 24-hour", () => {

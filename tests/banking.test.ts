@@ -9,6 +9,7 @@ import {
   AccountFlags,
   PAYMENTS_MODES,
   descriptorSuffix,
+  payoutBankLine,
   payoutScheduleLabel,
   paymentsStep,
   receiptBranding,
@@ -60,6 +61,9 @@ describe("payments mode", () => {
     expect(paymentsStep("connected", flags({ detailsSubmitted: true }))).toMatchObject({ done: false });
     expect(paymentsStep("connected", flags({ chargesEnabled: true, detailsSubmitted: true, requirementsDue: ["external_account"] })).done).toBe(true);
     expect(paymentsStep("connected", enabled)).toMatchObject({ done: true, detail: expect.stringMatching(/payouts go to the shop's bank/) });
+    expect(payoutBankLine("connected", "Coralville", "Ray'z Corporate")).toBe("To Coralville's bank");
+    expect(payoutBankLine("entity", "Coralville", "Ray'z Corporate")).toBe("To Ray'z Corporate's bank");
+    expect(payoutBankLine("brand", "Coralville", "Ray'z Corporate")).toBe("To the brand's bank");
     expect(paymentsStep("brand", null)).toMatchObject({ done: true });
     expect(paymentsStep("cash_only", null)).toMatchObject({ done: true, detail: expect.stringMatching(/Cash and gift cards only/) });
   });

@@ -78,6 +78,24 @@ export function cardLabel(brand: string | null | undefined, last4: string | null
   return four ? `${b} •••• ${four}` : b;
 }
 
+/**
+ * A void of a ticket that never took a payment is not money going back to cash.
+ * `collectedCents` is what was actually paid on the ticket.
+ */
+export function movementWords(kind: string, method: string, collectedCents: number): string {
+  if (kind === "void" && collectedCents <= 0) return "Voided before payment (nothing collected)";
+  const to = method.replaceAll("_", " ");
+  if (kind === "void") return `Voided, back to ${to}`;
+  return `Refunded to ${to}`;
+}
+
+/** The sale page's shorter line: "Voided to cash" only when cash was collected. */
+export function movementLine(kind: string, method: string, collectedCents: number): string {
+  if (kind === "void" && collectedCents <= 0) return "Voided before payment (nothing collected)";
+  const to = method.replaceAll("_", " ");
+  return `${kind === "void" ? "Voided" : "Refund"} to ${to}`;
+}
+
 export function tenderLabel(p: { method: string; cardBrand?: string | null; cardLast4?: string | null }): string {
   if (p.method === "card") return cardLabel(p.cardBrand, p.cardLast4);
   if (p.method === "gift_card") return "Gift card";

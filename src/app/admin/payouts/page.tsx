@@ -3,7 +3,7 @@ import { asc, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { entityPaymentAccounts, shopPaymentAccounts, shops } from "@/db/schema";
 import { Badge, Card, CardHeader, Empty, Input, PageHeader, Select, Stat, Table, Td, Th, buttonClass } from "@/components/ui";
-import { ACCOUNT_STATE_LABEL, payoutScheduleLabel } from "@/domain/connect";
+import { ACCOUNT_STATE_LABEL, payoutBankLine, payoutScheduleLabel } from "@/domain/connect";
 import { Reconciliation, isReconcilable, notYetPaidOut, unmatched } from "@/domain/payout-reconcile";
 import { reportExport } from "@/domain/permissions";
 import { formatCents } from "@/lib/money";
@@ -162,7 +162,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                     </div>
                   </Td>
                   <Td className="max-w-44 whitespace-normal text-zinc-600">
-                    <div>To {a.ownerName}&apos;s bank</div>
+                    <div>{payoutBankLine(a.paymentsMode, a.shopName, a.ownerName)}</div>
                     <div className="text-xs text-zinc-500">{payoutScheduleLabel(scheduleOf(a.shopId))}</div>
                   </Td>
                   <Td right>{$(a.cardCents)}</Td>
@@ -187,7 +187,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                     </div>
                   </Td>
                   <Td className="max-w-44 whitespace-normal text-zinc-600">
-                    <div>To {o.ownerName}&apos;s bank</div>
+                    <div>{payoutBankLine("entity", o.shopsOn[0]?.shopName ?? "", o.ownerName)}</div>
                     <div className="text-xs text-zinc-500">{payoutScheduleLabel(ownerSchedules.find((x) => x.ownerEntityId === o.ownerId)?.schedule ?? null)}</div>
                   </Td>
                   <Td right>{$(o.cardCents)}</Td>
@@ -206,7 +206,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
                   <div className="text-xs text-zinc-500">{onBrand.map((a) => a.shopName).join(", ")}</div>
                 </Td>
                 <Td className="max-w-44 whitespace-normal text-zinc-600">
-                  <div>To the brand&apos;s bank</div>
+                  <div>{payoutBankLine("brand", "", null)}</div>
                   <div className="text-xs text-zinc-500">{payoutScheduleLabel(brandSchedule)}</div>
                 </Td>
                 <Td right>{$(brandCard)}</Td>
