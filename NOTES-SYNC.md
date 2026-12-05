@@ -912,6 +912,14 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-05: mobile, ticket quote and pay (`bc-bdfbbeec`)
+
+Mobile only. Rebased onto `cursor/rayz-barbershop-v1-8f0b` at `8c6f599`. `pnpm generate:api` in `mobile/` reads the committed `openapi/v1.json` and does not dump the server document. Platform code was not changed.
+
+The customer pay screen uses `POST /api/v1/me/tickets/{id}/quote` and `POST /api/v1/me/tickets/{id}/pay`. A saved card is charged by the server. PaymentSheet is reserved for a wallet that is not already a priced `pm_`. There is no `/confirm` call. The fee row and the pay button use `quote.feeLabel` only. Tax uses `quote.salesTaxCents` only. The existing App Store id `1570336126` is `ios.ascAppId` on bundle `com.getsquire.SquireRayzBarbershop`. The build profile is `extra.buildProfile` from `app.config.ts` (`EAS_BUILD_PROFILE` or `EXPO_PUBLIC_BUILD_PROFILE`), read at runtime from `expo-constants`. `pk_live_` is allowed only when that profile is exactly `production`.
+
+Contract assumptions, for core: `salesTaxCents` and `taxRateBps` are returned by `quoteTicket` and are not in the OpenAPI `required` list. 3DS is HTTP 200 `{ status: "requires_action", paymentIntentId, clientSecret }`, then a second pay with `paymentIntentId` only. There is no `processing` status on `AppPayResult`; the app still treats a 409 `details.status` of `processing` as pending and does not say nothing was charged. A 409 whose `details.totalCents` differs is shown, then paid at that total. `feeLabel` null means no fee row and no client label. A wallet ConfirmationToken is `ctoken_`; the sandbox pays a saved wallet PaymentMethod because it has no Stripe token. `disclosures` still include the shop's fee disclosure when the fee cents are 0.
+
 ### 2026-11-09: faster /admin home, resize shows immediately
 
 No new migration. The next one is still `core_0163`. Punches, tip payout schedules, tip transfers, and demo rows were not changed.
