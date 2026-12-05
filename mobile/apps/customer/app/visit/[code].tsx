@@ -29,6 +29,11 @@ export default function Visit() {
   const [error, setError] = useState("");
   const [when, setWhen] = useState("");
   const visit = useQuery({ queryKey: ["visit", code], queryFn: () => api<{ appointment: Appointment }>(`/api/v1/appointments/${code}`, session?.token) });
+  const tickets = useQuery({
+    queryKey: ["tickets", session?.token],
+    enabled: Boolean(session),
+    queryFn: () => api<{ tickets: { id: string }[] }>("/api/v1/me/tickets", session?.token),
+  });
   const row = visit.data?.appointment;
   const slots = useQuery({
     queryKey: ["move", row?.shop.slug, row ? chicagoDate(row.startsAt) : ""],
@@ -57,7 +62,7 @@ export default function Visit() {
           <Body>{formatCents(row.estimateCents)}</Body>
           <Body muted>{row.status}</Body>
           {error ? <Banner tone="bad">{error}</Banner> : null}
-          {row.status === "booked" || row.status === "confirmed" ? <Button label={t("pay")} onPress={() => router.push(`/pay/${row.code}`)} /> : null}
+          {tickets.data?.tickets[0] && (row.status === "booked" || row.status === "confirmed") ? <Button label={t("pay")} onPress={() => router.push(`/pay/${tickets.data?.tickets[0]?.id}`)} /> : null}
           {row.canCancel ? <Button label={t("cancelVisit")} kind="danger" onPress={() => mutate("cancel")} /> : null}
           {row.canReschedule ? (
             <>

@@ -23,6 +23,11 @@ export default function Home() {
     enabled: Boolean(session),
     queryFn: () => api<HomePayload>("/api/v1/me/home", session?.token),
   });
+  const tickets = useQuery({
+    queryKey: ["tickets", session?.token],
+    enabled: Boolean(session),
+    queryFn: () => api<{ tickets: { id: string }[] }>("/api/v1/me/tickets", session?.token),
+  });
 
   if (!session) {
     return (
@@ -50,7 +55,7 @@ export default function Home() {
           <Body>{next.shop.name}</Body>
           <Body>{`${next.barber.displayName} · ${next.items[0]?.name ?? ""}`}</Body>
           <Body>{`${formatClock(next.startsAt, locale)}`}</Body>
-          <Button label={t("pay")} onPress={() => router.push(`/pay/${next.code}`)} />
+          {tickets.data?.tickets[0] ? <Button label={t("pay")} onPress={() => router.push(`/pay/${tickets.data?.tickets[0]?.id}`)} /> : null}
           <Button label={t("visits")} kind="ghost" onPress={() => router.push(`/visit/${next.code}`)} />
         </Card>
       ) : home.data ? (

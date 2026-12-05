@@ -23,3 +23,26 @@ export function payRows(preview: PaymentPreview) {
   const model = payModel(preview);
   return [...model.lines, { label: "Total", cents: preview.totalCents }];
 }
+
+/** Amounts and the fee name come from the ticket quote. A missing fee label is not filled in. */
+export interface ServerQuoteBreakdown {
+  serviceCents: number;
+  productCents: number;
+  salesTaxCents: number;
+  tipCents: number;
+  feeCents: number;
+  feeLabel: string | null;
+  totalCents: number;
+}
+
+export function rowsFromServerQuote(quote: ServerQuoteBreakdown): { label: string; cents: number }[] {
+  const rows = [
+    { label: "Service", cents: quote.serviceCents },
+    ...(quote.productCents > 0 ? [{ label: "Product", cents: quote.productCents }] : []),
+    { label: "Tax", cents: quote.salesTaxCents },
+    { label: "Tip", cents: quote.tipCents },
+    ...(quote.feeCents > 0 && quote.feeLabel ? [{ label: quote.feeLabel, cents: quote.feeCents }] : []),
+    { label: "Total", cents: quote.totalCents },
+  ];
+  return rows;
+}

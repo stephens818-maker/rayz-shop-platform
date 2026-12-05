@@ -1,17 +1,29 @@
-import { formatCents, type PaymentPreview } from "@rayz/api";
+import { formatCents } from "@rayz/api";
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Banner, Body, Button, Card, Chip, Display, Loading, Money, ScrollScreen, useI18n } from "@rayz/ui";
-import { cardQuoteLabel, chargeMatchesShown, confirmAllowed } from "../../src/flow-controller";
-import { payModel, payRows } from "../../src/pay-model";
-import { PayConfirm } from "../../src/pay-flow";
-import { api } from "../../src/net";
+import { cardQuoteLabel, confirmAllowed, settleRecordedPayment } from "../../src/flow-controller";
+import { ApiError, api } from "../../src/net";
+import { rowsFromServerQuote } from "../../src/pay-model";
+import { PayConfirm, type PayDevice } from "../../src/pay-flow";
 import { AddCard } from "../../src/secure-card";
 import { useSession } from "../../src/session";
 
 interface Method { id: string; brand: string; last4: string; funding: string; wallet: boolean }
+interface Ticket { id: string; status: "open" | "paid" | "withdrawn"; servicesCents: number; productCents: number; salesTaxCents: number }
+interface Quote {
+  feeCents: number;
+  feeLabel: string | null;
+  salesTaxCents: number;
+  tipCents: number;
+  totalCents: number;
+  funding: string;
+  wallet: boolean;
+  disclosures: string[];
+}
+interface Paid { totalCents: number; tender: string; feeCents: number }
 
 const TIPS = [0, 300, 500, 800];
 
@@ -21,13 +33,18 @@ export default function Pay() {
   const router = useRouter();
   const { session } = useSession();
   const [method, setMethod] = useState<Method | null>(null);
-  const [intent, setIntent] = useState<{ id: string; clientSecret: string; paymentMethodId: string; funding: PaymentPreview["funding"]; feeCents: number; totalCents: number; amountCents: number; status: string } | null>(null);
   const [tip, setTip] = useState(500);
-  const [paid, setPaid] = useState<{ totalCents: number; feeCents: number; tender: string } | null>(null);
+  const [shownTotal, setShownTotal] = useState<number | null>(null);
+  const [paid, setPaid] = useState<Paid | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const idem = useMemo(() => `pay-${code}-${Date.now()}`, [code]);
+  const payBind = useRef<PayDevice>({ handleNextAction: async () => false });
 
+  const ticket = useQuery({
+    queryKey: ["ticket", code, session?.token],
+    enabled: Boolean(session && code),
+    queryFn: () => api<{ ticket: Ticket }>(`/api/v1/me/tickets/${code}`, session?.token),
+  });
   const cards = useQuery({
     queryKey: ["cards", session?.token],
     enabled: Boolean(session),
@@ -35,74 +52,103 @@ export default function Pay() {
   });
   const cardIds = cards.data?.paymentMethods.map((card) => card.id).join(",") ?? "";
   const quotes = useQuery({
-    queryKey: ["quotes", code, tip, cardIds, session?.token],
-    enabled: Boolean(session && code && cardIds),
+    queryKey: ["ticket-quotes", code, tip, cardIds, session?.token],
+    enabled: Boolean(session && code && cardIds && ticket.data?.ticket.status === "open"),
     queryFn: async () => {
       const methods = cards.data?.paymentMethods ?? [];
-      return Promise.all(
-        methods.map(async (card) => {
-          const preview = await api<PaymentPreview>(`/api/v1/appointments/${code}/payment-preview`, session?.token, {
-            method: "POST",
-            body: JSON.stringify({ paymentMethodId: card.id, tipCents: tip }),
-          });
-          return { id: card.id, preview };
-        }),
-      );
+      return Promise.all(methods.map(async (card) => {
+        const body = await api<{ quote: Quote & { card: { funding: string; wallet: string | null } } }>(`/api/v1/me/tickets/${code}/quote`, session?.token, {
+          method: "POST",
+          body: JSON.stringify({ tipChoice: "custom", tipCents: tip, paymentMethodId: card.id }),
+        });
+        const quote: Quote = {
+          feeCents: body.quote.feeCents,
+          feeLabel: body.quote.feeLabel,
+          salesTaxCents: body.quote.salesTaxCents,
+          tipCents: body.quote.tipCents,
+          totalCents: body.quote.totalCents,
+          funding: body.quote.card.funding,
+          wallet: Boolean(body.quote.card.wallet),
+          disclosures: body.quote.disclosures,
+        };
+        return { id: card.id, quote };
+      }));
     },
   });
   const chosen = method;
-  useEffect(() => {
-    if (!session || !chosen || !code) return;
-    let live = true;
-    setIntent(null);
-    void api<{ id: string; clientSecret: string; paymentMethodId: string; funding: PaymentPreview["funding"]; feeCents: number; totalCents: number; amountCents: number; status: string }>(
-      `/api/v1/appointments/${code}/payment-intents`,
-      session.token,
-      { method: "POST", body: JSON.stringify({ paymentMethodId: chosen.id, tipCents: tip }) },
-    )
-      .then((body) => {
-        if (live) setIntent(body);
-      })
-      .catch(() => {
-        if (live) setIntent(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [session, chosen, tip, code]);
   const quotesReady = Boolean(quotes.data) && !quotes.isFetching && !quotes.isLoading;
-  const selectedQuote = quotesReady ? quotes.data?.find((row) => row.id === chosen?.id)?.preview ?? null : null;
-  const model = selectedQuote ? payModel(selectedQuote) : null;
-  const lines = selectedQuote ? payRows(selectedQuote) : [];
-  const displayedTotalCents = selectedQuote && intent && intent.paymentMethodId === chosen?.id ? intent.totalCents : null;
+  const selected = quotesReady ? quotes.data?.find((row) => row.id === chosen?.id)?.quote ?? null : null;
+  const visit = ticket.data?.ticket;
+  const lines = visit && selected ? rowsFromServerQuote({
+    serviceCents: visit.servicesCents,
+    productCents: visit.productCents,
+    salesTaxCents: selected.salesTaxCents,
+    tipCents: selected.tipCents,
+    feeCents: selected.feeCents,
+    feeLabel: selected.feeLabel,
+    totalCents: shownTotal ?? selected.totalCents,
+  }) : [];
+  const displayedTotalCents = selected ? (shownTotal ?? selected.totalCents) : null;
   const gate = confirmAllowed({
     selectedPaymentMethodId: chosen?.id ?? null,
-    previewPaymentMethodId: selectedQuote ? chosen?.id ?? null : null,
-    previewTotalCents: selectedQuote?.totalCents ?? null,
-    displayedTotalCents,
+    previewPaymentMethodId: selected ? chosen?.id ?? null : null,
+    previewTotalCents: selected?.totalCents ?? null,
+    displayedTotalCents: selected ? selected.totalCents : null,
   });
-  const pricedPreview = gate.confirm && selectedQuote ? { feeCents: selectedQuote.feeCents, totalCents: selectedQuote.totalCents, funding: selectedQuote.funding } : null;
+  const buttonQuote = gate.confirm && selected ? {
+    feeCents: selected.feeCents,
+    totalCents: displayedTotalCents ?? selected.totalCents,
+    funding: selected.funding,
+    wallet: selected.wallet,
+    feeLabel: selected.feeLabel,
+  } : null;
+  const idem = useMemo(() => `ticket-${code}-${tip}`, [code, tip]);
 
   const pay = () => {
-    if (!session || !intent || !chosen) return;
-    if (!selectedQuote || !chargeMatchesShown({ paymentMethodId: chosen.id, totalCents: selectedQuote.totalCents }, { paymentMethodId: intent.paymentMethodId, totalCents: intent.totalCents })) return;
+    if (!session || !selected || !chosen || !code) return;
     setBusy(true);
     setError("");
-    void api(`/api/v1/appointments/${code}/payment-intents/${intent.id}/confirm`, session.token, { method: "POST" })
-      .then(() =>
-        api<{ totalCents: number; feeCents: number; tender: string; paymentMethodId: string }>(`/api/v1/appointments/${code}/payments`, session.token, {
-          method: "POST",
-          headers: { "Idempotency-Key": idem },
-          body: JSON.stringify({ paymentIntentId: intent.id }),
-        }),
-      )
-      .then((body) => {
-        const shown = { paymentMethodId: chosen.id, totalCents: intent.totalCents };
-        if (!chargeMatchesShown(shown, { paymentMethodId: body.paymentMethodId, totalCents: body.totalCents })) {
+    const post = async (body: Record<string, unknown>) => {
+      try {
+        const result = await api<{ status: "paid" | "requires_action"; receipt?: Paid; paymentIntentId?: string; clientSecret?: string }>(
+          `/api/v1/me/tickets/${code}/pay`,
+          session.token,
+          { method: "POST", headers: { "Idempotency-Key": idem }, body: JSON.stringify(body) },
+        );
+        if (result.status === "requires_action" && result.paymentIntentId && result.clientSecret) {
+          return { ok: true as const, status: "requires_action" as const, paymentIntentId: result.paymentIntentId, clientSecret: result.clientSecret };
+        }
+        return { ok: true as const, status: "paid" as const, receipt: result.receipt ?? { totalCents: selected.totalCents, tender: "", feeCents: selected.feeCents } };
+      } catch (err) {
+        if (err instanceof ApiError) return { ok: false as const, httpStatus: err.status, message: err.message, details: err.details };
+        throw err;
+      }
+    };
+    void settleRecordedPayment({
+      shownTotalCents: displayedTotalCents ?? selected.totalCents,
+      onAmount: (total) => setShownTotal(total),
+      pay: (expectedTotalCents) => post({ tipChoice: "custom", tipCents: tip, paymentMethodId: chosen.id, expectedTotalCents }),
+      finish: (paymentIntentId) => post({ tipChoice: "custom", paymentIntentId }),
+      handleNextAction: (secret) => payBind.current.handleNextAction(secret),
+    })
+      .then((result) => {
+        if (result.kind === "paid") {
+          setPaid(result.receipt);
+          return;
+        }
+        if (result.kind === "pending") {
+          setError(t("paymentPending"));
+          return;
+        }
+        if (result.kind === "auth") {
+          setError(t("cardNeedsAuth"));
+          return;
+        }
+        if (result.kind === "nothing") {
           setError(t("nothingCharged"));
           return;
         }
-        setPaid(body);
+        setError(result.message);
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : t("retry")))
       .finally(() => setBusy(false));
@@ -121,6 +167,7 @@ export default function Pay() {
     <ScrollScreen>
       <Button label={t("back")} kind="ghost" onPress={() => router.back()} />
       <Display>{paid ? t("paidTitle") : t("pay")}</Display>
+      {ticket.isLoading ? <Loading label={t("loading")} /> : null}
       {paid ? (
         <Card>
           <Money cents={paid.totalCents} large />
@@ -129,24 +176,24 @@ export default function Pay() {
         </Card>
       ) : (
         <>
-          <AddCard token={session.token} onAdded={(card) => { setMethod(card); void cards.refetch(); }} />
+          <AddCard token={session.token} onAdded={(card) => { setMethod(card); setShownTotal(null); void cards.refetch(); }} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {cards.data?.paymentMethods.map((card) => {
               const quote = quotes.data?.find((row) => row.id === card.id);
-              const label = quotesReady && quote ? cardQuoteLabel(card, quote.preview.totalCents) : `${card.brand} ••${card.last4}`;
-              return <Chip key={card.id} label={label} selected={chosen?.id === card.id} onPress={() => setMethod(card)} />;
+              const label = quotesReady && quote ? cardQuoteLabel(card, quote.quote.totalCents) : `${card.brand} ••${card.last4}`;
+              return <Chip key={card.id} label={label} selected={chosen?.id === card.id} onPress={() => { setMethod(card); setShownTotal(null); }} />;
             })}
           </View>
           <Body>{t("tip")}</Body>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {TIPS.map((cents) => (
-              <Chip key={cents} label={formatCents(cents)} selected={tip === cents} onPress={() => setTip(cents)} />
+              <Chip key={cents} label={formatCents(cents)} selected={tip === cents} onPress={() => { setTip(cents); setShownTotal(null); }} />
             ))}
           </View>
           {!chosen ? <Body>{t("cardSurchargeNote")}</Body> : null}
           {quotes.isLoading || quotes.isFetching ? <Loading label={t("loading")} /> : null}
-          {selectedQuote && !selectedQuote.paymentsEnabled ? <Banner>{selectedQuote.unavailableCopy ?? t("notLive")}</Banner> : null}
-          {model && selectedQuote?.paymentsEnabled ? (
+          {visit && visit.status !== "open" ? <Banner>{t("notLive")}</Banner> : null}
+          {selected && lines.length ? (
             <Card>
               {lines.map((line) => (
                 <View key={line.label} style={{ flexDirection: "row", justifyContent: "space-between", minHeight: 32 }}>
@@ -154,26 +201,23 @@ export default function Pay() {
                   <Body>{formatCents(line.cents)}</Body>
                 </View>
               ))}
-              {model.disclosure ? <Banner>{model.disclosure}</Banner> : <Body muted>{t("noFee")}</Body>}
-              {model.tipTransferCopy ? <Body muted>{model.tipTransferCopy}</Body> : null}
+              {selected.disclosures[0] ? <Banner>{selected.disclosures[0]}</Banner> : <Body muted>{t("noFee")}</Body>}
             </Card>
           ) : null}
           {error ? <Banner tone="bad">{error}</Banner> : null}
           {chosen ? (
             <PayConfirm
-              preview={pricedPreview}
-              setup={intent ? { clientSecret: intent.clientSecret } : null}
-              disabled={busy || !gate.confirm || !pricedPreview || !selectedQuote?.paymentsEnabled}
+              bindRef={payBind}
+              preview={buttonQuote}
+              disabled={busy || !gate.confirm || !buttonQuote || visit?.status !== "open"}
               onPress={pay}
               onNothingCharged={() => setError(t("nothingCharged"))}
-              onReprice={() => {
-                void quotes.refetch();
-              }}
+              onReprice={() => { setShownTotal(null); void quotes.refetch(); }}
               selectedPaymentMethodId={chosen.id}
-              pricedPaymentMethodId={selectedQuote ? chosen.id : null}
-              previewTotalCents={selectedQuote?.totalCents ?? null}
-              displayedTotalCents={displayedTotalCents}
-              cardLabel={selectedQuote ? cardQuoteLabel(chosen, selectedQuote.totalCents) : `${chosen.brand} ••${chosen.last4}`}
+              pricedPaymentMethodId={selected ? chosen.id : null}
+              previewTotalCents={selected?.totalCents ?? null}
+              displayedTotalCents={selected?.totalCents ?? null}
+              cardLabel={selected ? cardQuoteLabel(chosen, selected.totalCents) : `${chosen.brand} ••${chosen.last4}`}
             />
           ) : null}
         </>

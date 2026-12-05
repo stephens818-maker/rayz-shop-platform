@@ -19,6 +19,7 @@ const STRIPE_TEST = {
   unknown: { id: "pm_card_unknown", brand: "unknown", last4: "0000", funding: "unknown" as const, wallet: false },
   walletCredit: { id: "pm_card_applepay_visa", brand: "visa", last4: "4242", funding: "credit" as const, wallet: true },
   walletDebit: { id: "pm_card_applepay_debit", brand: "visa", last4: "5556", funding: "debit" as const, wallet: true },
+  threeDS: { id: "pm_card_threeDSecure2Required", brand: "visa", last4: "4242", funding: "credit" as const, wallet: false },
 };
 
 interface Customer {
@@ -161,6 +162,13 @@ function kioskCodeSecret(): string | null {
 /** Off unless the variable is exactly "true", matching flags.walletFee() in NOTES-SYNC. */
 function walletFeeEnabled(): boolean {
   return process.env.FEATURE_WALLET_FEE === "true";
+}
+
+/** The server's fee name. The app prints this and does not invent one. */
+function serverFeeLabel(rate: number, feeCents: number): string | null {
+  if (feeCents <= 0) return null;
+  const pct = `${Math.round(rate * 1000) / 10}%`.replace(/\.0%$/, "%");
+  return `Credit card fee (${pct})`;
 }
 
 function publishedStripeCard(body: Record<string, unknown>) {
@@ -998,6 +1006,131 @@ export function createApp(world = createWorld(), options: AppOptions = {}) {
     };
     return { status: 200, body: preview };
   };
+
+  const TICKET_ID = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
+  const openTicket = () => appointments.find((row) => row.code === "NEXT4ALEX01");
+  let ticketStatus: "open" | "paid" = "open";
+  const actionIntents = new Map<string, { paymentMethodId: string; totalCents: number; tipCents: number; feeCents: number; tender: string }>();
+  const priceTicket = (caller: Customer, paymentMethodId: string, tipCents: number) => {
+    const row = openTicket();
+    if (!row || !ownsCustomer(caller, row.customerId)) return { error: err("not_found", "Ticket not found", 404) };
+    if (ticketStatus === "paid") return { error: err("conflict", "This ticket is paid. Thank you!", 409, { reason: "paid" }) };
+    const shop = world.shops.find((item) => item.id === row.shopId)!;
+    if (!shop.launched || !shop.chargesEnabled) {
+      const reason = shop.launched ? "payments_not_ready" : "not_launched";
+      return { error: err(shop.launched ? "payment_failed" : "forbidden", shop.launched ? NOT_READY : CLOSED_COPY, 403, { reason }) };
+    }
+    const card = cards.find((item) => item.id === paymentMethodId && item.customerId === caller.id);
+    if (!card) return { error: err("bad_request", "Choose a saved card.", 400, { field: "paymentMethodId" }) };
+    const salesTaxCents = Math.round(row.serviceCents * shop.serviceTaxRate + 1e-9);
+    const dueCents = row.serviceCents + salesTaxCents + tipCents;
+    const fee = cardFeeFor(
+      { enabled: shop.cardFeeEnabled, rate: shop.cardFeeRate, appliesToTip: shop.cardFeeAppliesToTip },
+      card.funding,
+      { chargeCents: dueCents, tipCents },
+      { wallet: card.wallet, walletFeeOn: walletFeeEnabled() },
+    );
+    const totalCents = dueCents + fee.feeCents;
+    return {
+      row,
+      shop,
+      card,
+      salesTaxCents,
+      dueCents,
+      feeCents: fee.feeCents,
+      feeReason: fee.reason,
+      feeLabel: serverFeeLabel(fee.rate, fee.feeCents),
+      totalCents,
+      taxRateBps: Math.round(shop.serviceTaxRate * 10000),
+      disclosures: fee.disclosure ? [fee.disclosure] : [],
+    };
+  };
+  const quoteBody = (priced: Exclude<ReturnType<typeof priceTicket>, { error: unknown }>) => ({
+    quote: {
+      card: { brand: priced.card.brand, last4: priced.card.last4, funding: priced.card.funding, wallet: priced.card.wallet ? "apple_pay" : null, saved: true },
+      tipCents: priced.dueCents - priced.row.serviceCents - priced.salesTaxCents,
+      dueCents: priced.dueCents,
+      feeCents: priced.feeCents,
+      feeReason: priced.feeReason,
+      feeLabel: priced.feeLabel,
+      salesTaxCents: priced.salesTaxCents,
+      taxRateBps: priced.taxRateBps,
+      chargeCents: priced.totalCents,
+      totalCents: priced.totalCents,
+      disclosures: priced.disclosures,
+      serviceCents: priced.row.serviceCents,
+      productCents: 0,
+    },
+  });
+  app.get("/api/v1/me/tickets", (c) => {
+    const caller = customerOf(c.req.header("authorization"));
+    if (!caller) return c.json(err("unauthorized", "Sign in required", 401).body, 401);
+    const row = openTicket();
+    if (!row || ticketStatus !== "open" || !ownsCustomer(caller, row.customerId)) return c.json({ tickets: [] });
+    const shop = world.shops.find((item) => item.id === row.shopId);
+    return c.json({ tickets: [{ id: TICKET_ID, shop: shop?.name ?? "Ray'z", ticketNumber: 41, forFirstName: null, dueCents: row.serviceCents, sentAt: now().toISOString() }] });
+  });
+  app.get("/api/v1/me/tickets/:id", (c) => {
+    const caller = customerOf(c.req.header("authorization"));
+    if (!caller) return c.json(err("unauthorized", "Sign in required", 401).body, 401);
+    const row = openTicket();
+    if (c.req.param("id") !== TICKET_ID || !row || !ownsCustomer(caller, row.customerId)) return c.json(err("not_found", "Ticket not found", 404).body, 404);
+    const shop = world.shops.find((item) => item.id === row.shopId);
+    const salesTaxCents = Math.round(row.serviceCents * (shop?.serviceTaxRate ?? 0) + 1e-9);
+    return c.json({
+      ticket: {
+        id: TICKET_ID,
+        status: ticketStatus,
+        servicesCents: row.serviceCents,
+        productCents: 0,
+        salesTaxCents,
+        taxCents: salesTaxCents,
+        shop: { name: shop?.name ?? "Ray'z", logoUrl: null },
+      },
+    });
+  });
+  app.post("/api/v1/me/tickets/:id/quote", async (c) => {
+    const caller = customerOf(c.req.header("authorization"));
+    if (!caller) return c.json(err("unauthorized", "Sign in required", 401).body, 401);
+    if (c.req.param("id") !== TICKET_ID) return c.json(err("not_found", "Ticket not found", 404).body, 404);
+    const raw = await c.req.json<Record<string, unknown>>();
+    const tipCents = typeof raw.tipCents === "number" ? raw.tipCents : 0;
+    const paymentMethodId = typeof raw.paymentMethodId === "string" ? raw.paymentMethodId : "";
+    const priced = priceTicket(caller, paymentMethodId, tipCents);
+    if ("error" in priced && priced.error) return c.json(priced.error.body, priced.error.status as 400);
+    return c.json(quoteBody(priced));
+  });
+  app.post("/api/v1/me/tickets/:id/pay", async (c) => {
+    const caller = customerOf(c.req.header("authorization"));
+    if (!caller) return c.json(err("unauthorized", "Sign in required", 401).body, 401);
+    if (c.req.param("id") !== TICKET_ID) return c.json(err("not_found", "Ticket not found", 404).body, 404);
+    const raw = await c.req.json<Record<string, unknown>>();
+    if (typeof raw.paymentIntentId === "string" && raw.paymentIntentId) {
+      const pending = actionIntents.get(raw.paymentIntentId);
+      if (!pending) return c.json(err("not_found", "Payment not found", 404).body, 404);
+      if (ticketStatus === "paid") return c.json(err("conflict", "This ticket is paid. Thank you!", 409, { reason: "paid" }).body, 409);
+      ticketStatus = "paid";
+      paidCodes.add("NEXT4ALEX01");
+      return c.json({ status: "paid", receipt: { id: TICKET_ID, totalCents: pending.totalCents, feeCents: pending.feeCents, tender: pending.tender, paymentMethodId: pending.paymentMethodId, tipCents: pending.tipCents } });
+    }
+    const tipCents = typeof raw.tipCents === "number" ? raw.tipCents : 0;
+    const paymentMethodId = typeof raw.paymentMethodId === "string" ? raw.paymentMethodId : "";
+    const priced = priceTicket(caller, paymentMethodId, tipCents);
+    if ("error" in priced && priced.error) return c.json(priced.error.body, priced.error.status as 400);
+    if (typeof raw.expectedTotalCents !== "number") return c.json(err("bad_request", "Send the total you showed (expectedTotalCents)", 400, { field: "expectedTotalCents" }).body, 400);
+    if (raw.expectedTotalCents !== priced.totalCents) {
+      return c.json(err("conflict", "Totals changed — please review the ticket again", 409, { totalCents: priced.totalCents }).body, 409);
+    }
+    const tender = `${priced.card.brand.charAt(0).toUpperCase()}${priced.card.brand.slice(1)} ••${priced.card.last4}`;
+    if (priced.card.id === "pm_card_threeDSecure2Required") {
+      const paymentIntentId = `pi_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      actionIntents.set(paymentIntentId, { paymentMethodId: priced.card.id, totalCents: priced.totalCents, tipCents, feeCents: priced.feeCents, tender });
+      return c.json({ status: "requires_action", paymentIntentId, clientSecret: `${paymentIntentId}_secret_sim` });
+    }
+    ticketStatus = "paid";
+    paidCodes.add("NEXT4ALEX01");
+    return c.json({ status: "paid", receipt: { id: TICKET_ID, totalCents: priced.totalCents, feeCents: priced.feeCents, tender, paymentMethodId: priced.card.id, tipCents, salesTaxCents: priced.salesTaxCents } });
+  });
 
   app.post("/api/v1/appointments/:code/payment-preview", async (c) => {
     const caller = customerOf(c.req.header("authorization"));

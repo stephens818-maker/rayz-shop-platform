@@ -1,14 +1,16 @@
-import type { PaymentPreview } from "@rayz/api";
+import type { MutableRefObject } from "react";
 import { useStripe } from "@stripe/stripe-react-native";
+import Constants from "expo-constants";
 import { Button } from "@rayz/ui";
-import { afterSheet, confirmAllowed, flowButtonLabel, lockedSheetParams, nativeChargePlan, nextChargeStep, NOTHING_CHARGED, productionBuildProfile } from "./flow-controller";
+import { buildProfileFromConstants, confirmAllowed, flowButtonLabel, nativeChargePlan, nextChargeStep, NOTHING_CHARGED, payResultMessage, productionBuildProfile } from "./flow-controller";
+import type { PayDevice } from "./pay-flow";
 
-/** The selected card is charged only when PaymentSheet confirms the PaymentIntent. */
+/** A saved card is charged by the server. PaymentSheet is only an Apple Pay or Google Pay wallet. */
 export function PayConfirm({
   preview,
   disabled,
   onPress,
-  setup,
+  bindRef,
   onNothingCharged,
   onReprice,
   pricedPaymentMethodId,
@@ -16,31 +18,39 @@ export function PayConfirm({
   previewTotalCents,
   displayedTotalCents,
   publishableKey = process.env.EXPO_PUBLIC_STRIPE_PK ?? "pk_test_sandbox_rayz",
-  productionBuild = productionBuildProfile(process.env.EAS_BUILD_PROFILE),
+  productionBuild = productionBuildProfile(buildProfileFromConstants(Constants)),
 }: {
-  preview: Pick<PaymentPreview, "feeCents" | "totalCents" | "funding"> | null;
+  preview: { feeCents: number; totalCents: number; funding: string | null; wallet?: boolean; feeLabel?: string | null } | null;
   disabled: boolean;
   onPress: () => void;
-  setup?: { clientSecret: string; ephemeralKey?: string; customerId?: string } | null;
+  bindRef?: MutableRefObject<PayDevice>;
+  setup?: { clientSecret: string } | null;
   onNothingCharged?: (message: string) => void;
   onReprice?: () => void;
   pricedPaymentMethodId?: string | null;
   selectedPaymentMethodId?: string | null;
   previewTotalCents?: number | null;
   displayedTotalCents?: number | null;
-  /** Kept for the screen. The sheet is locked to one card, so these are not read. */
   cardLabel?: string | null;
   sheetOptionLabel?: string | null;
   publishableKey?: string;
   productionBuild?: boolean;
 }) {
-  const { initPaymentSheet, presentPaymentSheet, confirmPaymentSheetPayment } = useStripe();
+  const { handleNextAction } = useStripe();
+  if (bindRef) {
+    bindRef.current = {
+      handleNextAction: async (secret) => {
+        const result = await handleNextAction(secret);
+        return !result.error;
+      },
+    };
+  }
   const press = async () => {
-    if (!preview || !setup) {
+    if (!preview) {
       onNothingCharged?.(NOTHING_CHARGED);
       return;
     }
-    const plan = nativeChargePlan({ clientSecret: setup.clientSecret, publishableKey, productionBuild });
+    const plan = nativeChargePlan({ publishableKey, productionBuild, wallet: Boolean(preview.wallet) });
     const allowed = confirmAllowed({
       selectedPaymentMethodId: selectedPaymentMethodId ?? null,
       previewPaymentMethodId: pricedPaymentMethodId ?? null,
@@ -49,38 +59,17 @@ export function PayConfirm({
     });
     const before = nextChargeStep({ plan, confirm: allowed.confirm, sheetSwitched: false });
     if (before === "nothing") {
-      onNothingCharged?.(NOTHING_CHARGED);
+      onNothingCharged?.(payResultMessage({ recorded: false, stripeError: true }) ?? NOTHING_CHARGED);
       return;
     }
     if (before === "reprice") {
       onReprice?.();
       return;
     }
-    if (plan === "sandbox") {
-      onPress();
-      return;
-    }
-    const locked = lockedSheetParams(preview, { clientSecret: setup.clientSecret, paymentMethodId: selectedPaymentMethodId ?? "" });
-    const init = await initPaymentSheet({
-      paymentIntentClientSecret: locked.paymentIntentClientSecret,
-      merchantDisplayName: locked.merchantDisplayName,
-      customFlow: locked.customFlow,
-      allowsDelayedPaymentMethods: locked.allowsDelayedPaymentMethods,
-      primaryButtonLabel: locked.primaryButtonLabel,
-    });
-    const presented = init.error ? undefined : await presentPaymentSheet();
-    if (init.error || presented?.error) {
-      onNothingCharged?.(NOTHING_CHARGED);
-      return;
-    }
-    const confirmed = await confirmPaymentSheetPayment();
-    const decision = afterSheet({
-      init: {},
-      present: {},
-      confirm: confirmed.error ? { error: confirmed.error } : {},
-    });
-    if (!decision.charge) {
-      onNothingCharged?.(decision.message ?? NOTHING_CHARGED);
+    // A priced card, including a saved wallet card, is charged by POST /pay. The sheet is not opened,
+    // so a customer cannot type a different card. A wallet that is not already priced stops here.
+    if (plan === "sheet" && !pricedPaymentMethodId?.startsWith("pm_")) {
+      onNothingCharged?.(payResultMessage({ recorded: false, stripeError: true }) ?? NOTHING_CHARGED);
       return;
     }
     onPress();

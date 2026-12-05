@@ -1,13 +1,12 @@
-import { formatCents, type PaymentPreview } from "@rayz/api";
+import { formatCents } from "@rayz/api";
 
 /**
- * Label for Stripe PaymentSheet.FlowController (customFlow on this SDK).
- * The fee is on the confirm button, before the charge.
+ * The pay button names the server's fee label when the quote has one.
+ * A missing label is not replaced with a client default.
  */
-export function flowButtonLabel(preview: Pick<PaymentPreview, "feeCents" | "totalCents" | "funding">): string {
+export function flowButtonLabel(preview: { feeCents: number; totalCents: number; funding: string | null; feeLabel?: string | null }): string {
   const total = formatCents(preview.totalCents);
-  if (preview.funding === "debit") return `Pay ${total} · No surcharge on debit cards`;
-  if (preview.feeCents > 0) return `Pay ${total} (includes ${formatCents(preview.feeCents)} credit card surcharge)`;
+  if (preview.feeCents > 0 && preview.feeLabel) return `Pay ${total} (includes ${formatCents(preview.feeCents)} ${preview.feeLabel})`;
   return `Pay ${total}`;
 }
 
@@ -16,6 +15,8 @@ export function labelContainsCardNumber(label: string): boolean {
 }
 
 export const NOTHING_CHARGED = "Nothing was charged.";
+export const PAYMENT_PENDING = "Payment pending";
+export const CARD_NEEDS_AUTH = "The card needs authentication before it can be recorded.";
 
 /** Sandbox SetupIntents never collect a card number. A Stripe SetupIntent secret still opens the sheet. */
 export function skipNativeSheet(clientSecret: string): boolean {
@@ -45,24 +46,40 @@ export function productionBuildProfile(profile: string | null | undefined): bool
   return profile === "production";
 }
 
+/** Runtime profile from app.config extra. EAS_BUILD_PROFILE is not available in the app. */
+export function buildProfileFromConstants(constants: { expoConfig?: { extra?: { buildProfile?: unknown } } | null } | null | undefined): string | null {
+  const profile = constants?.expoConfig?.extra?.buildProfile;
+  return typeof profile === "string" && profile.length > 0 ? profile : null;
+}
+
+export type ChargePlan = "card" | "sheet" | "sandbox" | "refuse";
+
 /**
- * Test or live comes from the publishable key. A live key is refused unless this
- * is the production build profile. Real secrets open the sheet; mock secrets finish in the sandbox.
+ * A saved card is charged by the server with that PaymentMethod. PaymentSheet is only the
+ * Apple Pay / Google Pay path. A live publishable key is refused unless the build profile
+ * is exactly "production".
  */
-export function nativeChargePlan(input: { clientSecret: string; publishableKey: string; productionBuild: boolean }): "sheet" | "sandbox" | "refuse" {
+export function nativeChargePlan(input: { clientSecret?: string | null; publishableKey: string; productionBuild: boolean; wallet: boolean }): ChargePlan {
   const mode = publishableKeyMode(input.publishableKey);
   if (mode === "live" && !input.productionBuild) return "refuse";
-  if (realPaymentSecret(input.clientSecret)) {
-    if (mode === "test" || (mode === "live" && input.productionBuild)) return "sheet";
-    return "refuse";
-  }
-  if (sandboxPaymentSecret(input.clientSecret) && mode === "test") return "sandbox";
-  return "refuse";
+  if (mode !== "test" && mode !== "live") return "refuse";
+  if (input.wallet) return "sheet";
+  return "card";
+}
+
+/** The merged customer API has no /confirm route. The server confirms the saved card. */
+export function callsServerConfirm(_clientSecret?: string | null): boolean {
+  return false;
+}
+
+/** Saved-card confirm, if the device ever confirms. The payment method is the one that was priced. */
+export function savedCardConfirmParams(paymentMethodId: string): { paymentMethodType: "Card"; paymentMethodData: { paymentMethodId: string } } {
+  return { paymentMethodType: "Card", paymentMethodData: { paymentMethodId } };
 }
 
 /**
- * Confirm only when the server preview is for the selected card and the
- * total on screen is that preview. A different card has to be repriced first.
+ * Pay only when the quote on screen is for the selected card and that total.
+ * A different card has to be quoted again first.
  */
 export function confirmAllowed(input: {
   selectedPaymentMethodId: string | null;
@@ -85,26 +102,35 @@ export function sheetCardSwitched(pricedLabel: string | null | undefined, option
   return norm(pricedLabel) !== norm(optionLabel);
 }
 
-/** Refuse junk secrets. Reprice before confirm when the card or the total changed. */
-export function nextChargeStep(input: { plan: "sheet" | "sandbox" | "refuse"; confirm: boolean; sheetSwitched: boolean }): "nothing" | "reprice" | "charge" {
+/** Refuse junk keys. Reprice before pay when the card or the total changed. */
+export function nextChargeStep(input: { plan: ChargePlan; confirm: boolean; sheetSwitched: boolean }): "nothing" | "reprice" | "charge" {
   if (input.plan === "refuse") return "nothing";
   if (!input.confirm || input.sheetSwitched) return "reprice";
   return "charge";
 }
 
-/** The sheet confirms the one priced card. It does not receive the customer key that lists every saved card. */
-export function lockedSheetParams(
-  preview: Pick<PaymentPreview, "feeCents" | "totalCents" | "funding">,
-  intent: { clientSecret: string; paymentMethodId: string },
+/** Apple Pay and Google Pay. The customer key is omitted so the sheet cannot list saved cards. */
+export function walletSheetParams(
+  preview: { feeCents: number; totalCents: number; funding: string | null; feeLabel?: string | null },
+  productionBuild: boolean,
 ) {
   return {
-    paymentIntentClientSecret: intent.clientSecret,
     merchantDisplayName: "Ray'z",
     customFlow: true as const,
     allowsDelayedPaymentMethods: false as const,
     primaryButtonLabel: flowButtonLabel(preview),
-    paymentMethodId: intent.paymentMethodId,
+    applePay: { merchantCountryCode: "US" },
+    googlePay: { merchantCountryCode: "US", currencyCode: "USD", testEnv: !productionBuild },
   };
+}
+
+/** A recorded charge is never described as if nothing was charged. */
+export function payResultMessage(input: { recorded: boolean; stripeError: boolean; openStatus?: string | null }): string | null {
+  if (input.recorded) return null;
+  if (input.openStatus === "processing") return PAYMENT_PENDING;
+  if (input.openStatus === "requires_action") return null;
+  if (input.stripeError) return NOTHING_CHARGED;
+  return null;
 }
 
 export function cardQuoteLabel(card: { brand: string; last4: string }, totalCents: number): string {
@@ -129,4 +155,52 @@ export function afterSheet(steps: { init?: SheetStep; present?: SheetStep; confi
     return { charge: false, message: NOTHING_CHARGED };
   }
   return { charge: true, message: null };
+}
+
+export type TicketPayCall =
+  | { ok: true; status: "paid"; receipt: { totalCents: number; tender: string; feeCents: number } }
+  | { ok: true; status: "requires_action"; paymentIntentId: string; clientSecret: string }
+  | { ok: false; httpStatus: number; message: string; details: { status?: string; totalCents?: number } | null };
+
+export type TicketSettle =
+  | { kind: "paid"; receipt: { totalCents: number; tender: string; feeCents: number } }
+  | { kind: "pending"; message: string }
+  | { kind: "auth"; message: string }
+  | { kind: "nothing"; message: string }
+  | { kind: "error"; message: string };
+
+/**
+ * Pay with the total on screen. A 409 whose total changed is shown, then paid at that new total.
+ * requires_action runs the bank check and then finishes the same intent. processing is left pending.
+ */
+export async function settleRecordedPayment(input: {
+  shownTotalCents: number;
+  pay: (expectedTotalCents: number) => Promise<TicketPayCall>;
+  finish: (paymentIntentId: string) => Promise<TicketPayCall>;
+  onAmount: (totalCents: number) => void;
+  handleNextAction: (clientSecret: string) => Promise<boolean>;
+}): Promise<TicketSettle> {
+  let result = await input.pay(input.shownTotalCents);
+  if (!result.ok && result.httpStatus === 409 && result.details?.status === "processing") {
+    return { kind: "pending", message: PAYMENT_PENDING };
+  }
+  if (!result.ok && result.httpStatus === 409 && typeof result.details?.totalCents === "number" && result.details.totalCents !== input.shownTotalCents) {
+    const next = result.details.totalCents;
+    input.onAmount(next);
+    result = await input.pay(next);
+  }
+  if (!result.ok && result.httpStatus === 409 && result.details?.status === "requires_action") {
+    return { kind: "auth", message: CARD_NEEDS_AUTH };
+  }
+  if (!result.ok) return { kind: "error", message: result.message };
+  if (result.status === "paid") return { kind: "paid", receipt: result.receipt };
+  const passed = await input.handleNextAction(result.clientSecret);
+  if (!passed) return { kind: "auth", message: CARD_NEEDS_AUTH };
+  const done = await input.finish(result.paymentIntentId);
+  if (!done.ok) {
+    if (done.httpStatus === 409 && done.details?.status === "processing") return { kind: "pending", message: PAYMENT_PENDING };
+    return { kind: "error", message: done.message };
+  }
+  if (done.status === "requires_action") return { kind: "auth", message: CARD_NEEDS_AUTH };
+  return { kind: "paid", receipt: done.receipt };
 }

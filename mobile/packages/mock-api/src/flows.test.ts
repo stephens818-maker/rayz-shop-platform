@@ -160,6 +160,90 @@ describe("customer flows", () => {
     const stranger = await app.request("/api/v1/appointments/NEXT4ALEX01/payment-intents", { method: "POST", headers: { authorization: "Bearer cust.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", "content-type": "application/json" }, body: JSON.stringify({ paymentMethodId: credit.body.paymentMethod.id, tipCents: 500 }) });
     expect(stranger.status).toBe(404);
   });
+
+  it("quotes the server fee label and sales tax, then pays the shown total", async () => {
+    const previousFlag = process.env.FEATURE_WALLET_FEE;
+    process.env.FEATURE_WALLET_FEE = "TRUE";
+    const app = createApp();
+    const auth = { authorization: "Bearer cust.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "content-type": "application/json" };
+    const list = await json(await app.request("/api/v1/me/tickets", { headers: auth }));
+    const ticketId = list.body.tickets[0].id as string;
+    const credit = await json(await app.request("/api/v1/me/payment-methods/setup", { method: "POST", headers: auth, body: JSON.stringify({ paymentMethodId: "pm_card_visa" }) }));
+    const debit = await json(await app.request("/api/v1/me/payment-methods/setup", { method: "POST", headers: auth, body: JSON.stringify({ paymentMethodId: "pm_card_visa_debit" }) }));
+    const wallet = await json(await app.request("/api/v1/me/payment-methods/setup", { method: "POST", headers: auth, body: JSON.stringify({ paymentMethodId: "pm_card_applepay_visa" }) }));
+    const creditQuote = await json(await app.request(`/api/v1/me/tickets/${ticketId}/quote`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: credit.body.paymentMethod.id }) }));
+    expect(creditQuote.body.quote.salesTaxCents).toBe(203);
+    expect(creditQuote.body.quote.feeCents).toBe(93);
+    expect(creditQuote.body.quote.feeLabel).toBe("Credit card fee (3%)");
+    expect(creditQuote.body.quote.totalCents).toBe(3696);
+    const debitQuote = await json(await app.request(`/api/v1/me/tickets/${ticketId}/quote`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: debit.body.paymentMethod.id }) }));
+    expect(debitQuote.body.quote.salesTaxCents).toBe(203);
+    expect(debitQuote.body.quote.feeCents).toBe(0);
+    expect(debitQuote.body.quote.feeLabel).toBeNull();
+    expect(debitQuote.body.quote.totalCents).toBe(3603);
+    const walletQuote = await json(await app.request(`/api/v1/me/tickets/${ticketId}/quote`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: wallet.body.paymentMethod.id }) }));
+    expect(walletQuote.body.quote.feeCents).toBe(0);
+    expect(walletQuote.body.quote.feeLabel).toBeNull();
+    const wrongTotal = await json(await app.request(`/api/v1/me/tickets/${ticketId}/pay`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: credit.body.paymentMethod.id, expectedTotalCents: debitQuote.body.quote.totalCents }) }));
+    expect(wrongTotal.status).toBe(409);
+    expect(wrongTotal.body.error.message).toBe("Totals changed — please review the ticket again");
+    expect(wrongTotal.body.error.details.totalCents).toBe(3696);
+    const stillOpen = await json(await app.request(`/api/v1/me/tickets/${ticketId}`, { headers: auth }));
+    expect(stillOpen.body.ticket.status).toBe("open");
+    const paid = await json(await app.request(`/api/v1/me/tickets/${ticketId}/pay`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: credit.body.paymentMethod.id, expectedTotalCents: 3696 }) }));
+    expect(paid.body.status).toBe("paid");
+    expect(paid.body.receipt.feeCents).toBe(93);
+    expect(paid.body.receipt.tender).toContain("4242");
+    expect(paid.body.receipt.tipCents).toBe(500);
+    const second = await json(await app.request(`/api/v1/me/tickets/${ticketId}/pay`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: credit.body.paymentMethod.id, expectedTotalCents: 3696 }) }));
+    expect(second.status).toBe(409);
+    expect(second.body.error.message).toBe("This ticket is paid. Thank you!");
+    const other = await app.request(`/api/v1/me/tickets/${ticketId}`, { headers: { authorization: "Bearer cust.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2" } });
+    expect(other.status).toBe(404);
+    if (previousFlag === undefined) delete process.env.FEATURE_WALLET_FEE;
+    else process.env.FEATURE_WALLET_FEE = previousFlag;
+  });
+
+  it("returns requires_action for a 3DS card and records the same intent after the check", async () => {
+    const app = createApp();
+    const auth = { authorization: "Bearer cust.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "content-type": "application/json" };
+    const list = await json(await app.request("/api/v1/me/tickets", { headers: auth }));
+    const ticketId = list.body.tickets[0].id as string;
+    const card = await json(await app.request("/api/v1/me/payment-methods/setup", { method: "POST", headers: auth, body: JSON.stringify({ paymentMethodId: "pm_card_threeDSecure2Required" }) }));
+    const quote = await json(await app.request(`/api/v1/me/tickets/${ticketId}/quote`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: card.body.paymentMethod.id }) }));
+    const action = await json(await app.request(`/api/v1/me/tickets/${ticketId}/pay`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: card.body.paymentMethod.id, expectedTotalCents: quote.body.quote.totalCents }) }));
+    expect(action.status).toBe(200);
+    expect(action.body.status).toBe("requires_action");
+    expect(action.body.clientSecret).toContain("_secret_");
+    expect(action.body.receipt).toBeUndefined();
+    const confirm = await app.request(`/api/v1/me/tickets/${ticketId}/confirm`, { method: "POST", headers: auth, body: "{}" });
+    expect(confirm.status).toBe(404);
+    const paid = await json(await app.request(`/api/v1/me/tickets/${ticketId}/pay`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", paymentIntentId: action.body.paymentIntentId }) }));
+    expect(paid.body.status).toBe("paid");
+    expect(paid.body.receipt.paymentMethodId).toBe(card.body.paymentMethod.id);
+  });
+
+  it("charges a wallet credit only when FEATURE_WALLET_FEE is exactly true", async () => {
+    const previousFlag = process.env.FEATURE_WALLET_FEE;
+    const app = createApp();
+    const auth = { authorization: "Bearer cust.bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "content-type": "application/json" };
+    const list = await json(await app.request("/api/v1/me/tickets", { headers: auth }));
+    const ticketId = list.body.tickets[0].id as string;
+    const wallet = await json(await app.request("/api/v1/me/payment-methods/setup", { method: "POST", headers: auth, body: JSON.stringify({ paymentMethodId: "pm_card_applepay_visa" }) }));
+    const quote = (flag: string | undefined) => {
+      if (flag === undefined) delete process.env.FEATURE_WALLET_FEE;
+      else process.env.FEATURE_WALLET_FEE = flag;
+      return app.request(`/api/v1/me/tickets/${ticketId}/quote`, { method: "POST", headers: auth, body: JSON.stringify({ tipChoice: "custom", tipCents: 500, paymentMethodId: wallet.body.paymentMethod.id }) });
+    };
+    const off = await json(await quote("yes"));
+    expect(off.body.quote.feeCents).toBe(0);
+    expect(off.body.quote.feeLabel).toBeNull();
+    const on = await json(await quote("true"));
+    expect(on.body.quote.feeCents).toBe(93);
+    expect(on.body.quote.feeLabel).toBe("Credit card fee (3%)");
+    if (previousFlag === undefined) delete process.env.FEATURE_WALLET_FEE;
+    else process.env.FEATURE_WALLET_FEE = previousFlag;
+  });
 });
 
 describe("staff pay, clock, and earnings", () => {

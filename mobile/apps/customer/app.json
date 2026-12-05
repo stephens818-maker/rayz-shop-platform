@@ -10,6 +10,7 @@
     "web": { "bundler": "metro", "output": "single" },
     "ios": {
       "bundleIdentifier": "com.getsquire.SquireRayzBarbershop",
+      "ascAppId": "1570336126",
       "supportsTablet": false,
       "infoPlist": { "ITSAppUsesNonExemptEncryption": false },
       "privacyManifests": {

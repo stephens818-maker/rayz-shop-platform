@@ -183,6 +183,8 @@ const en = {
   scanToClockOut: "Scan the shop screen again to clock out.",
   kioskPinHint: "If this camera won't open, enter your PIN on the shop kiosk.",
   nothingCharged: "Nothing was charged.",
+  paymentPending: "Payment pending",
+  cardNeedsAuth: "The card needs authentication before it can be recorded.",
 };
 
 const es: Record<keyof typeof en, string> = {
@@ -368,6 +370,8 @@ const es: Record<keyof typeof en, string> = {
   scanToClockOut: "Vuelve a escanear la pantalla de la barbería para marcar salida.",
   kioskPinHint: "Si la cámara no abre, ingresa tu PIN en el quiosco de la barbería.",
   nothingCharged: "No se realizó ningún cargo.",
+  paymentPending: "Pago pendiente",
+  cardNeedsAuth: "La tarjeta necesita autenticación antes de poder registrarse.",
 };
 
 export type Lang = "en" | "es";
