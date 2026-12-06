@@ -482,12 +482,26 @@ const TipChoice = {
     .describe("For per_barber: each barber's tip, one per tipBarbers entry"),
 };
 export const QuoteBody = z.object({ ...TipChoice, paymentMethodId: z.string().min(3).max(255).describe("A saved card (pm_...) or the ConfirmationToken (ctoken_...) FlowController made") });
-export const PayBody = z.object({
-  ...TipChoice,
-  paymentMethodId: z.string().min(3).max(255).optional(),
-  expectedTotalCents: z.number().int().min(0).optional().describe("totalCents from the quote. Required unless paymentIntentId"),
-  paymentIntentId: z.string().max(255).optional().describe("After handling requires_action: the intent to finish. The tip and card are the ones sent first"),
-});
+export const PayBody = z
+  .object({
+    ...TipChoice,
+    tipChoice: z
+      .string()
+      .max(40)
+      .optional()
+      .describe("A tips.choices key, custom, none, or per_barber. Required on the first pay. Leave it off when the body is paymentIntentId only"),
+    paymentMethodId: z.string().min(3).max(255).optional().describe("The card. Required on the first pay, not when sending paymentIntentId"),
+    expectedTotalCents: z.number().int().min(0).optional().describe("totalCents from the quote. Required on the first pay, not when sending paymentIntentId"),
+    paymentIntentId: z
+      .string()
+      .max(255)
+      .optional()
+      .describe("The second pay call sends only this, after the first returned requires_action. The tip and the card stay the ones from the first call"),
+  })
+  .superRefine((b, ctx) => {
+    if (b.paymentIntentId) return;
+    if (!b.tipChoice) ctx.addIssue({ code: "custom", message: "Pick a tip", path: ["tipChoice"] });
+  });
 export const AppTicketSummary = z.object({
   id: z.string().uuid(),
   shop: z.string(),
@@ -550,19 +564,21 @@ export const AppQuoteSchema = z.object({
   dueCents: Cents,
   feeCents: Cents,
   feeReason: z.enum(["applies", "not_credit", "wallet_fee_off", "disabled", "zero_amount", "channel_off", "state_not_allowed", "waived"]).describe("channel_off, state_not_allowed and waived added in 1.2"),
-  feeLabel: z.string().nullable(),
-  salesTaxCents: Cents.optional().describe("Sales tax on this quote, separate from the credit card fee"),
-  taxRateBps: z.number().int().optional().describe("Service tax rate in basis points effective at quote time"),
+  feeLabel: z.string().nullable().describe("The fee row's label when a fee is charged. null means there is no fee row: the app writes no label of its own"),
+  salesTaxCents: Cents.describe("Sales tax on this quote, separate from the credit card fee"),
+  taxRateBps: z.number().int().describe("Service tax rate in basis points effective at quote time"),
   chargeCents: Cents.describe("What goes on the card"),
   totalCents: Cents.describe("Send as expectedTotalCents"),
   disclosures: z.array(z.string()),
 });
-export const AppPayResultSchema = z.object({
-  status: z.enum(["paid", "requires_action"]),
-  receipt: ReceiptDetail.optional().describe("When paid"),
-  paymentIntentId: z.string().optional().describe("requires_action: handle it with the client secret, then POST again with this"),
-  clientSecret: z.string().optional(),
-});
+export const AppPayResultSchema = z
+  .object({
+    status: z.enum(["paid", "requires_action"]).describe("No processing status. A pay already in progress is HTTP 409 with details.status \"processing\", which the app treats as pending"),
+    receipt: ReceiptDetail.optional().describe("When paid"),
+    paymentIntentId: z.string().optional().describe("requires_action: handle it with the client secret, then POST again with only this"),
+    clientSecret: z.string().optional().describe("requires_action: the secret for the bank's check"),
+  })
+  .describe("HTTP 200. The first call is paid, or requires_action with paymentIntentId and clientSecret. The second call sends paymentIntentId only.");
 export const RefreshBody = z.object({ refreshToken: z.string() });
 export const RefreshResponse = z.object({ accessToken: z.string(), refreshToken: z.string(), tokenType: z.literal("Bearer"), expiresIn: z.number().int() });
 export const UpdateMe = z.object({

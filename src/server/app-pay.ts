@@ -296,8 +296,13 @@ export async function quoteTicket(customerId: string, id: string, input: TipChoi
     taxRateBps: tax.taxRateBps,
     chargeCents: t.primaryChargeCents,
     totalCents: t.totalCents,
-    disclosures: t.disclosures,
+    disclosures: quoteDisclosures(t.cardFeeCents, t.disclosures),
   };
+}
+
+/** A quote shows the shop fee notice only when this card is charged a fee. A $0 fee has no fee row. */
+export function quoteDisclosures(feeCents: number, disclosures: string[]): string[] {
+  return feeCents > 0 ? disclosures : [];
 }
 
 export type AppPayResult = { status: "paid"; receipt: Awaited<ReturnType<typeof myReceipt>> } | { status: "requires_action"; paymentIntentId: string; clientSecret: string };
@@ -422,7 +427,12 @@ async function settled(ap: typeof appPayments.$inferSelect, row: Row, holder: st
 export async function payTicket(
   customerId: string,
   id: string,
-  input: TipChoiceInput & { paymentMethodId?: string | null; paymentIntentId?: string | null; expectedTotalCents?: number | null },
+  input: Omit<TipChoiceInput, "tipChoice"> & {
+    tipChoice?: string;
+    paymentMethodId?: string | null;
+    paymentIntentId?: string | null;
+    expectedTotalCents?: number | null;
+  },
   now = new Date(),
 ): Promise<AppPayResult> {
   const { row, holder } = await ownTicket(customerId, id);
@@ -442,6 +452,7 @@ export async function payTicket(
   openOrThrow(row);
   if (!input.paymentMethodId) throw new AppError("bad_request", "Pick a card", { field: "paymentMethodId" });
   if (input.expectedTotalCents == null) throw new AppError("bad_request", "Send the total you showed (expectedTotalCents)", { field: "expectedTotalCents" });
+  if (!input.tipChoice) throw new AppError("bad_request", "Pick a tip", { field: "tipChoice" });
   await chooseTip(row.id, input.tipChoice, input.tipCents ?? 0, input.tipByStaff ?? null);
   const { card } = await cardFor(customerId, input.paymentMethodId);
   const { totals: t, fresh } = await priceWith(row, input.paymentMethodId, card);

@@ -912,6 +912,34 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-06: app pay contract (Dec 5 batch, mobile PR #7)
+
+Quote responses always include `salesTaxCents` and `taxRateBps`. Both are required on `AppQuoteSchema`. Tax math is unchanged.
+
+`PayResult` stays `paid` or `requires_action`. There is no `processing` status on that body. A pay already in progress on the ticket is HTTP 409 with `details.status` `"processing"` (the existing in-progress claim, before the charge and again if the claim no longer matches). The app treats that 409 as pending and retries. A Stripe PaymentIntent that itself stays `processing` is still HTTP 402 (`Payment processing`). That path was not changed.
+
+3-D Secure already matched the contract, so the charge path was not changed. The first pay returns HTTP 200 `{ status: "requires_action", paymentIntentId, clientSecret }`. The second pay sends `paymentIntentId` only; the tip and the card stay the ones from the first call. `PayBody` used to require a tip choice on that second call even though `payTicket` ignored it. It now accepts `paymentIntentId` alone. The first call still requires the tip, the card, and `expectedTotalCents`. Covered by `tests/db/app-payments.test.ts` ("3-D Secure comes back to the app") and `tests/misc.test.ts`.
+
+A quote omits the shop fee disclosure when `feeCents` is 0. `feeLabel` null means there is no fee row, and the app writes no label of its own.
+
+Ticket #14870 was not voided. Demo rows were not deleted. No migration.
+
+### 2026-11-10: time clock void, PIN, Jessica's page, payroll hours
+
+`core_0163_jessica_login` (next migration is `core_0164`). It sets a sign-in on the Coralville barber named Jessica only when she has no email, no password, and `jessica@rayz.test` is free. The demo seed gives her that same address. Anyone who already has an email or a password is left alone.
+
+A manager with timesheet edit can void a shift from the timesheet day row, including their own. One reason voids the clock-in, the clock-out, and any breaks. Each punch stays on record, with a void row in the edit log and `timeclock.punch_void` in the audit log, and the hours come off the timesheet. Moving or adding your own punches is still refused. A locked pay period still refuses the void.
+
+Clocked in, the time clock says "You're already clocked in since 3:41 PM." instead of only hiding Clock in. The front-desk clock checks the PIN when the last digit is in (no OK), and clocks in on that same request when a photo isn't required. The PIN check is one device read, one signed-in person read, one PIN read, one rate-limit write, and one success write. A wrong PIN still counts before the compare, and five wrong tries still lock it.
+
+Jessica's staff page was failing in the app (digest 4092432547) because the photo card handed the browser an inline function. It now hands the photo save itself. The same pattern on booking links is fixed the same way. `jessica@rayz.test` signs in with the demo password.
+
+A closed clock shift is what payroll reads as worked hours. Voiding that shift takes the hours back. Covered in `tests/db/time-clock.test.ts`.
+
+The PIN and register forms on the time clock submit as GET, so a submit before the page is ready reloads instead of a 400 from Next. That 400 was not reproduced as a click.
+
+Makenna's Oct 27 open GPS punches were not changed. Coralville's end-of-night tip timing was not changed. No canary booking was added.
+
 ### 2026-11-09: faster /admin home, resize shows immediately
 
 No new migration. The next one is still `core_0163`. Punches, tip payout schedules, tip transfers, and demo rows were not changed.

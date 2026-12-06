@@ -470,7 +470,7 @@ export function openApiDocument(baseUrl: string) {
           tags: ["Payments"],
           summary: "The tip and the card fee for the card picked, before the client authorizes",
           description:
-            "Use PaymentSheet's FlowController: the client picks a saved card or enters one (a ConfirmationToken), this returns the fee and total from the card's funding, and your own Pay button calls /pay. Only credit cards pay the credit card fee: never debit or prepaid, and not Apple Pay or Google Pay unless /app/config payments.walletFee.",
+            "Use PaymentSheet's FlowController: the client picks a saved card or enters one (a ConfirmationToken), this returns the fee and total from the card's funding, and your own Pay button calls /pay. Only credit cards pay the credit card fee: never debit or prepaid, and not Apple Pay or Google Pay unless /app/config payments.walletFee. salesTaxCents and taxRateBps are always present. feeLabel is null when there is no fee row: the app writes no label of its own. disclosures omit the shop fee notice when feeCents is 0.",
           security: bearer,
           parameters: [ticketParam],
           requestBody: { required: true, content: jsonContent("QuoteBody") },
@@ -482,11 +482,11 @@ export function openApiDocument(baseUrl: string) {
           tags: ["Payments"],
           summary: "Pay the ticket",
           description:
-            "Send the card and the quote's totalCents as expectedTotalCents (409 with details.totalCents if it changed). status requires_action: run the bank's check with clientSecret (handleNextAction), then POST again with paymentIntentId. A payment that succeeds after the app closes is finished by Stripe's webhook, and the receipt arrives by push.",
+            "Send the card and the quote's totalCents as expectedTotalCents (409 with details.totalCents if it changed). The first call returns HTTP 200 { status: \"requires_action\", paymentIntentId, clientSecret } when the bank wants a check. Run that check with clientSecret (handleNextAction), then POST again with paymentIntentId only: the tip and the card stay the ones from the first call. PayResult has no processing status. A pay already in progress on this ticket is HTTP 409 with details.status \"processing\"; treat that as pending and try again in a moment. A payment that succeeds after the app closes is finished by Stripe's webhook, and the receipt arrives by push.",
           security: bearer,
           parameters: [ticketParam],
           requestBody: { required: true, content: jsonContent("PayBody") },
-          responses: { 200: ok("PayResult"), 402: err("Declined (details.reason)"), 409: err("Total changed, paid already, or taken back") },
+          responses: { 200: ok("PayResult"), 402: err("Declined (details.reason)"), 409: err("Total changed (details.totalCents), paid already, taken back, or still in progress (details.status \"processing\": pending, try again)") },
         },
       },
       "/me/loyalty": { get: { tags: ["Me"], summary: "Loyalty progress and available rewards (brand-wide)", security: bearer, responses: { 200: ok("Loyalty") } } },
