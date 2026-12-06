@@ -894,7 +894,7 @@ async function claimSaleForPay(saleId: string, attempt: string, now: Date) {
       );
     const claim = payClaimOf(locked.pricing);
     if (claim && claim.attempt !== attempt && now.getTime() - claim.at < PAY_CLAIM_MS)
-      throw new AppError("conflict", "A payment is already in progress for this ticket. It will finish or free up in a moment.");
+      throw new AppError("conflict", "A payment is already in progress for this ticket. It will finish or free up in a moment.", { status: "processing" });
     const base = locked.pricing && typeof locked.pricing === "object" ? locked.pricing : {};
     await tx.update(sales).set({ pricing: { ...base, payClaim: { attempt, at: now.toISOString() } } }).where(eq(sales.id, saleId));
   });
@@ -1182,7 +1182,7 @@ export async function finalizeSale(input: FinalizeInput) {
         );
       const claim = payClaimOf(locked.pricing);
       if (!claim || claim.attempt !== attempt)
-        throw new AppError("conflict", "A payment is already in progress for this ticket.");
+        throw new AppError("conflict", "A payment is already in progress for this ticket.", { status: "processing" });
       // Combined or split while this was being priced: the lines charged would no longer match the people on it.
       const ticketPeopleNow = [
         locked.appointmentId,

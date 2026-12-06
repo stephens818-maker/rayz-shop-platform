@@ -912,6 +912,18 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-06: app pay contract (Dec 5 batch, mobile PR #7)
+
+Quote responses always include `salesTaxCents` and `taxRateBps`. Both are required on `AppQuoteSchema`. Tax math is unchanged.
+
+`PayResult` stays `paid` or `requires_action`. There is no `processing` status on that body. A pay already in progress on the ticket is HTTP 409 with `details.status` `"processing"` (the existing in-progress claim, before the charge and again if the claim no longer matches). The app treats that 409 as pending and retries. A Stripe PaymentIntent that itself stays `processing` is still HTTP 402 (`Payment processing`). That path was not changed.
+
+3-D Secure already matched the contract, so the charge path was not changed. The first pay returns HTTP 200 `{ status: "requires_action", paymentIntentId, clientSecret }`. The second pay sends `paymentIntentId` only; the tip and the card stay the ones from the first call. `PayBody` used to require a tip choice on that second call even though `payTicket` ignored it. It now accepts `paymentIntentId` alone. The first call still requires the tip, the card, and `expectedTotalCents`. Covered by `tests/db/app-payments.test.ts` ("3-D Secure comes back to the app") and `tests/misc.test.ts`.
+
+A quote omits the shop fee disclosure when `feeCents` is 0. `feeLabel` null means there is no fee row, and the app writes no label of its own.
+
+Ticket #14870 was not voided. Demo rows were not deleted. No migration.
+
 ### 2026-11-10: time clock void, PIN, Jessica's page, payroll hours
 
 `core_0163_jessica_login` (next migration is `core_0164`). It sets a sign-in on the Coralville barber named Jessica only when she has no email, no password, and `jessica@rayz.test` is free. The demo seed gives her that same address. Anyone who already has an email or a password is left alone.

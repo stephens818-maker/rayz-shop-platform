@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { slugContainsSurname, staffPublicSlug } from "@/lib/ids";
 import { normalizePhone } from "@/lib/phone";
+import { PayBody, AppQuoteSchema, AppPayResultSchema } from "@/server/api-schemas";
+import { quoteDisclosures } from "@/server/app-pay";
 import { mapHeaders, parseSquireDateTime } from "@/server/importer";
 import { openApiDocument } from "@/server/openapi";
 
@@ -89,5 +91,46 @@ describe("OpenAPI", () => {
     }
     const { LOCATIONS_OPENAPI } = await import("@/domain/location-profile");
     expect(JSON.stringify(LOCATIONS_OPENAPI.paths)).not.toContain("UpgradeRequired");
+  });
+
+  it("requires sales tax on a quote, and a null fee label means no fee row", () => {
+    const doc = openApiDocument("https://example.test") as unknown as {
+      components: { schemas: Record<string, { properties: Record<string, { required?: string[]; properties?: Record<string, { description?: string }> }> }> };
+    };
+    const quote = doc.components.schemas.QuoteResponse.properties.quote;
+    expect(quote.required).toEqual(expect.arrayContaining(["salesTaxCents", "taxRateBps", "feeLabel", "disclosures"]));
+    expect(quote.properties?.feeLabel.description).toMatch(/null means there is no fee row/);
+    expect(AppQuoteSchema.shape.salesTaxCents.safeParse(undefined).success).toBe(false);
+    expect(AppQuoteSchema.shape.taxRateBps.safeParse(undefined).success).toBe(false);
+  });
+
+  it("keeps processing off PayResult and documents the 409 and the 3-D Secure second call", () => {
+    const doc = openApiDocument("https://example.test") as unknown as {
+      paths: Record<string, { post: { description: string; responses: Record<string, { description: string }> } }>;
+      components: { schemas: Record<string, { properties: Record<string, { enum?: string[] }> }> };
+    };
+    const pay = doc.paths["/me/tickets/{id}/pay"].post;
+    expect(pay.description).toMatch(/HTTP 200 \{ status: "requires_action", paymentIntentId, clientSecret \}/);
+    expect(pay.description).toMatch(/paymentIntentId only/);
+    expect(pay.description).toMatch(/details\.status "processing"/);
+    expect(pay.responses[409].description).toMatch(/processing/);
+    const status = doc.components.schemas.PayResult.properties.status;
+    expect(status.enum).toEqual(["paid", "requires_action"]);
+    expect(AppPayResultSchema.shape.status.safeParse("processing").success).toBe(false);
+    const second = PayBody.safeParse({ paymentIntentId: "pi_123" });
+    expect(second.success).toBe(true);
+    if (second.success) {
+      expect(second.data.paymentMethodId).toBeUndefined();
+      expect(second.data.tipChoice).toBeUndefined();
+    }
+    expect(PayBody.safeParse({ paymentMethodId: "pm_card_visa", expectedTotalCents: 1000 }).success).toBe(false);
+  });
+});
+
+describe("app quote disclosures", () => {
+  it("omits the shop fee disclosure when the fee is 0", () => {
+    const notice = "A 3% credit card fee applies to credit card payments only.";
+    expect(quoteDisclosures(99, [notice, "Credit card fee (3%): $0.99"])).toEqual([notice, "Credit card fee (3%): $0.99"]);
+    expect(quoteDisclosures(0, [notice])).toEqual([]);
   });
 });
