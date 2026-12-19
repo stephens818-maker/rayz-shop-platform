@@ -159,6 +159,7 @@ export function SaleActions({
   cardFeeRemainingCents,
   feeRefundRule = null,
   imported,
+  sameDay = true,
   reasons = [],
   refundPin = false,
   voidPin = false,
@@ -185,6 +186,8 @@ export function SaleActions({
   /** "keep": the brand keeps the credit card fee on refunds, so none of it is offered back. */
   feeRefundRule?: "proportional" | "keep" | null;
   imported: boolean;
+  /** Voids are same day. A past-day ticket is refunded, with a reason. */
+  sameDay?: boolean;
 }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -278,20 +281,24 @@ export function SaleActions({
         {needsPin && <ManagerPin approvers={pinApprovers} value={approval} onChange={setApproval} what={pinWhat} />}
         {error && <Notice tone="red">{error}</Notice>}
         <div className="grid grid-cols-2 gap-2">
-          {status === "paid" && (
+          {status === "paid" && sameDay && (
             <Button variant="danger" disabled={pending || !reason || (voidNeedsPin && !pinOk)} onClick={() => confirm("Void this whole ticket?") && run(() => voidAction(saleId, reason, voidNeedsPin ? given : null))}>
               Void ticket
             </Button>
+          )}
+          {status === "paid" && !sameDay && (
+            <p className="col-span-2 text-xs text-zinc-600">Voids are same day. Refund this ticket and enter a one-line reason.</p>
           )}
           <Button
             variant="secondary"
             disabled={pending || !reason || total <= 0 || (refundNeedsPin && !pinOk)}
             onClick={() =>
+              confirm(`Refund ${formatCents(total)}?`) &&
               run(() =>
                 refundAction({ saleId, items: picked.map(([saleItemId, n]) => ({ saleItemId, qty: n })), tipCents, refundCardFee: fee || "proportional", reason, restock }, given),
               )
             }
-            className={status !== "paid" ? "col-span-2" : ""}
+            className={status !== "paid" || !sameDay ? "col-span-2" : ""}
           >
             Refund {total > 0 ? formatCents(total) : ""}
           </Button>

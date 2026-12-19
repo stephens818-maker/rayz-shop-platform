@@ -20,7 +20,13 @@ export function staffForMove(requestedId: string | null, freeIds: readonly strin
  * The new end, in minutes from midnight, after dragging the bottom edge.
  * Snaps to 15 minutes and never ends sooner than 15 minutes after the start.
  */
-export function resizeEndMin(startMin: number, endMin: number, deltaPx: number, pxPerMin: number): number {
+export function resizeEndMin(startMin: number, endMin: number, deltaPx: number, pxPerMin: number, minLen = 15): number {
   const raw = endMin + Math.round(deltaPx / pxPerMin);
-  return Math.max(startMin + 15, Math.round(raw / 15) * 15);
+  const floor = Math.max(15, minLen);
+  return Math.max(startMin + floor, Math.round(raw / 15) * 15);
+}
+
+/** True when the end is sooner than the service and its add-ons. */
+export function endShorterThanService(startMin: number, endMin: number, serviceMin: number): boolean {
+  return serviceMin > 0 && endMin - startMin < serviceMin;
 }

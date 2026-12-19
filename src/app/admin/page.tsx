@@ -172,6 +172,11 @@ export default async function Dashboard({
     rangeCounts,
     payPeriods,
     policy,
+    staffing,
+    myDecisions,
+    milestones,
+    myRebookRate,
+    clockShops,
   ] =
     await Promise.all([
       salesSummary(scope),
@@ -256,14 +261,24 @@ export default async function Dashboard({
           ),
       payPeriodPicker(shopIds, today),
       policyPromise,
+      staffingPromise,
+      decisionsPromise,
+      milestonesPromise,
+      rebookPromise,
+      db.select({ id: shops.id, timeClock: shops.timeClock }).from(shops).where(inArray(shops.id, shopIds)),
     ]);
-  const [times, staffing, myDecisions, badges, badgeTally, noteBriefsFor, milestones, myRebookRate, clockShops] = await Promise.all([
+  const whosIn = shopIds
+    .map((id) => ({
+      id,
+      name: ctx.shops.find((s) => s.id === id)?.name ?? "",
+      rows: staffing.filter((r) => r.shopId === id),
+    }))
+    .filter((s) => s.rows.length > 0);
+  const [times, badges, badgeTally, noteBriefsFor, clocks] = await Promise.all([
     timesFor(
       upcoming.map((a) => a.id),
       now,
     ),
-    staffingPromise,
-    decisionsPromise,
     shownBadges(
       policy,
       upcoming.map((a) => a.customerId),
@@ -274,26 +289,16 @@ export default async function Dashboard({
       noteViewer(ctx, policy),
       upcoming.map((a) => a.customerId),
     ),
-    milestonesPromise,
-    rebookPromise,
-    db.select({ id: shops.id, timeClock: shops.timeClock }).from(shops).where(inArray(shops.id, shopIds)),
+    liveClocks(
+      clockShops.filter((s) => whosIn.some((w) => w.id === s.id)).map((s) => ({
+        id: s.id,
+        timeClock: s.timeClock,
+        staffIds: staffing.filter((r) => r.shopId === s.id).map((r) => r.staffId),
+      })),
+      today,
+      now,
+    ),
   ]);
-  const whosIn = shopIds
-    .map((id) => ({
-      id,
-      name: ctx.shops.find((s) => s.id === id)?.name ?? "",
-      rows: staffing.filter((r) => r.shopId === id),
-    }))
-    .filter((s) => s.rows.length > 0);
-  const clocks = await liveClocks(
-    clockShops.filter((s) => whosIn.some((w) => w.id === s.id)).map((s) => ({
-      id: s.id,
-      timeClock: s.timeClock,
-      staffIds: staffing.filter((r) => r.shopId === s.id).map((r) => r.staffId),
-    })),
-    today,
-    now,
-  );
   const clockOf = (r: (typeof staffing)[number]) => {
     const d = clocks.get(r.shopId)?.days.get(r.staffId);
     if (!d?.status || r.status === "off") return null;

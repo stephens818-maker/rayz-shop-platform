@@ -11,7 +11,7 @@ import { HANDOFF_COOKIE } from "@/server/auth/cookies";
 import { HANDOFF_TTL, handoffToken } from "@/server/auth/handoff-lock";
 import { StaffContext, authorize, can, limitsAt, requireStaff, workingShopId } from "@/server/auth/staff";
 import { withDesk, type DeskPin } from "@/server/desk-pin";
-import { CheckoutLineInput, SplitTenderInput, TenderInput, assertStaffAtShop, finalizeSale, lookupGiftCard, openBlankSale } from "@/server/checkout";
+import { CheckoutLineInput, SplitTenderInput, TenderInput, assertStaffAtShop, finalizeSale, lookupGiftCard, openBlankSale, saveOpenTicketLines } from "@/server/checkout";
 import { acceptRebook, addPromptProduct, declinePrompt, tagUsedProduct, untagUsedProduct } from "@/server/checkout-prompts";
 import { mergeTickets, openTickets, splitOffTicket, splitTicketApart } from "@/server/combined-checkout";
 import { resolveCoupon } from "@/server/coupons";
@@ -255,6 +255,16 @@ export async function holdRetailAction(saleId: string, lines: { productId: strin
     const ctx = await requireStaff();
     await loadSale(ctx, saleId);
     await holdRetail(saleId, lines);
+    return null;
+  });
+}
+
+/** Saves every line on an open ticket, including an added service and a $0 custom charge, so a reload keeps them. */
+export async function saveOpenTicketAction(saleId: string, lines: CheckoutLineInput[]) {
+  return safe(async () => {
+    const ctx = await requireStaff();
+    await loadSale(ctx, saleId);
+    await saveOpenTicketLines(saleId, lines, { canCustomCharge: can(ctx, "pos.custom_charge"), canOverridePrice: can(ctx, "pos.price_override") });
     return null;
   });
 }

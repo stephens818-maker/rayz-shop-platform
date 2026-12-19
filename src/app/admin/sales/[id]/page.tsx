@@ -11,7 +11,7 @@ import { formatCents, formatRate } from "@/lib/money";
 import { formatPhone } from "@/lib/phone";
 import { creditCardFeeWording, feeLabel } from "@/domain/checkout";
 import { movementLine, personHeading } from "@/domain/receipts";
-import { formatDateTime, localDateOf } from "@/lib/time";
+import { formatDateTime, localDateOf, todayLocal } from "@/lib/time";
 import { can, guardPage, ratingViewer } from "@/server/auth/staff";
 import { clientPolicy } from "@/server/client-privacy";
 import { refundableState } from "@/server/checkout";
@@ -360,6 +360,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
               saleId={sale.id}
               status={sale.status}
               imported={sale.isImported}
+              sameDay={sale.businessDate === todayLocal()}
               tipRemainingCents={refundable.tipRemainingCents}
               cardFeeRemainingCents={refundable.cardFeeRemainingCents}
               feeRefundRule={refundable.feeRefundRule}

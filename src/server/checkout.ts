@@ -329,6 +329,111 @@ export async function loadCheckoutContext(saleId: string) {
   };
 }
 
+/**
+ * Writes the open ticket's lines so a reload shows what the desk added. Charge still reprices
+ * from the menu. A $0 custom charge is a real line and is kept.
+ */
+export async function saveOpenTicketLines(
+  saleId: string,
+  lines: CheckoutLineInput[],
+  o: { canCustomCharge?: boolean; canOverridePrice?: boolean } = {},
+) {
+  await db.transaction(async (tx) => {
+    const [sale] = await tx.select().from(sales).where(eq(sales.id, saleId)).for("update");
+    if (!sale || sale.status !== "open") throw new AppError("conflict", "Ticket is closed");
+    const menu = await shopCatalog(sale.shopId, {}, tx);
+    const productIds = [...new Set(lines.filter((l) => l.kind === "product" && l.refId).map((l) => l.refId!))];
+    const stocked = productIds.length
+      ? await tx
+          .select({ productId: shopProducts.productId, priceCents: shopProducts.priceCents, brand: products.brand, name: products.name })
+          .from(shopProducts)
+          .innerJoin(products, eq(products.id, shopProducts.productId))
+          .where(and(eq(shopProducts.shopId, sale.shopId), eq(shopProducts.active, true), inArray(shopProducts.productId, productIds)))
+      : [];
+    const rows = lines.map((l) => {
+      if (!Number.isInteger(l.qty) || l.qty <= 0) throw new AppError("bad_request", "Quantities must be whole numbers");
+      if (l.custom) {
+        if (!o.canCustomCharge) throw forbidden("You don't have permission to ring up a custom charge");
+        const name = l.name?.trim().slice(0, 80);
+        const cents = l.unitPriceCents ?? 0;
+        if (l.kind !== "service") throw new AppError("bad_request", "A custom charge is a service line");
+        if (!name) throw new AppError("bad_request", "Say what the custom charge is for");
+        if (!Number.isInteger(cents) || cents < 0 || cents > CUSTOM_CHARGE_MAX_CENTS)
+          throw new AppError("bad_request", `Custom charges are from $0.00 to ${formatCents(CUSTOM_CHARGE_MAX_CENTS)}`);
+        return {
+          saleId,
+          kind: "service" as const,
+          refId: null,
+          name,
+          staffId: l.staffId ?? sale.staffId,
+          qty: l.qty,
+          unitPriceCents: cents,
+          grossCents: cents * l.qty,
+          netCents: cents * l.qty,
+          appointmentId: l.appointmentId ?? sale.appointmentId,
+        };
+      }
+      if (l.kind === "service" || l.kind === "addon") {
+        const s = l.refId ? menu.find((x) => x.id === l.refId && x.kind === l.kind) : null;
+        if (!s) throw new AppError("bad_request", `${l.name ?? "That service"} isn't on the menu`);
+        const override = l.priceOverride;
+        if (override && !o.canOverridePrice) throw forbidden("You don't have permission to change a price");
+        const cents = override ? override.unitPriceCents : s.priceCents;
+        if (!Number.isInteger(cents) || cents < 0) throw new AppError("bad_request", "Price must be zero or more");
+        return {
+          saleId,
+          kind: l.kind,
+          refId: s.id,
+          name: s.name,
+          staffId: l.staffId ?? sale.staffId,
+          qty: l.qty,
+          unitPriceCents: cents,
+          grossCents: cents * l.qty,
+          netCents: cents * l.qty,
+          catalogPriceCents: s.priceCents,
+          overrideReason: override?.reason ?? null,
+          appointmentId: l.appointmentId ?? sale.appointmentId,
+        };
+      }
+      if (l.kind === "product") {
+        const p = stocked.find((x) => x.productId === l.refId);
+        if (!p) throw new AppError("bad_request", `${l.name ?? "That product"} isn't sold at this shop`);
+        return {
+          saleId,
+          kind: "product" as const,
+          refId: p.productId,
+          name: `${p.brand} ${p.name}`,
+          staffId: null,
+          qty: l.qty,
+          unitPriceCents: p.priceCents,
+          grossCents: p.priceCents * l.qty,
+          netCents: p.priceCents * l.qty,
+          appointmentId: l.appointmentId ?? null,
+        };
+      }
+      if (l.kind === "gift_card") {
+        const cents = l.unitPriceCents ?? 0;
+        if (!Number.isInteger(cents) || cents < 0) throw new AppError("bad_request", "Gift card amount must be zero or more");
+        return {
+          saleId,
+          kind: "gift_card" as const,
+          refId: l.refId ?? null,
+          name: l.name?.trim() || `Gift card`,
+          staffId: null,
+          qty: l.qty,
+          unitPriceCents: cents,
+          grossCents: cents * l.qty,
+          netCents: cents * l.qty,
+          appointmentId: null,
+        };
+      }
+      throw new AppError("bad_request", "That line can't be saved on this ticket");
+    });
+    await tx.delete(saleItems).where(eq(saleItems.saleId, saleId));
+    if (rows.length) await tx.insert(saleItems).values(rows);
+  });
+}
+
 /** A coupon code checked for this shop, before a client is known. */
 export const validatePromo = (
   code: string,

@@ -136,7 +136,7 @@ export default async function CalendarPage({
     loadDayCalendar(
       shopId,
       date,
-      seesAll ? null : ctx.staff.id,
+      seesAll ? (sp.staff ?? null) : ctx.staff.id,
       ctx,
       policy,
       reasonViewer(ctx),

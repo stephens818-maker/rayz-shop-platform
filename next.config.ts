@@ -20,6 +20,9 @@ const nextConfig: NextConfig = {
     // Squire CSV exports (appointment history) are uploaded through a server action.
     serverActions: { bodySizeLimit: "25mb" },
   },
+  async redirects() {
+    return [{ source: "/admin/reports/sales-summary", destination: "/admin/reports/sales", permanent: false }];
+  },
   // Development needs eval for hot reload, so the policy applies to production builds only.
   async headers() {
     if (process.env.NODE_ENV !== "production") return [];

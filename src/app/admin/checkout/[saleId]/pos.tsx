@@ -53,7 +53,7 @@ import {
   manualDiscountProblem,
   tipSuggestions,
 } from "@/domain/checkout";
-import { addServiceOnce } from "@/domain/checkout-lines";
+import { addServiceOnce, addServiceRetry } from "@/domain/checkout-lines";
 import { CouponRule, couponDiscount, stackProblem } from "@/domain/coupons";
 import { type MemberCoverage, membershipDiscounts } from "@/domain/memberships";
 import {
@@ -82,7 +82,7 @@ import {
   finalizeAction,
   giftCardAction,
   handToCustomerAction,
-  holdRetailAction,
+  saveOpenTicketAction,
   sendToAppAction,
   inspectCardAction,
   mergeTicketsAction,
@@ -365,6 +365,7 @@ export function Pos(props: {
   );
   const [card, setCard] = useState<Card4 | null>(null);
   const addPick = useRef<string | null>(null);
+  const addLock = useRef<{ id: string; at: number } | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
   const [waive, setWaive] = useState({ on: false, reason: "" });
   const [discountApproval, setDiscountApproval] = useState<ApprovalValue>({ staffId: "", pin: "" });
@@ -942,30 +943,35 @@ export function Pos(props: {
         (method === "card" && !!card));
   const change =
     cashTendered != null ? cashTendered - totals.primaryChargeCents : 0;
-  // Retail on the ticket is held (counts as committed) while the ticket is open.
-  const held = lines
-    .filter((l) => l.kind === "product" && l.refId)
-    .map((l) => `${l.refId}:${l.qty}`)
-    .sort()
-    .join(",");
-  const [savedHold, setSavedHold] = useState(() => held);
+  // Open-ticket lines are saved as they change, so a reload keeps an added service or a $0 custom charge.
+  const ticketKey = lines
+    .map((l) => `${l.kind}:${l.refId ?? ""}:${l.name}:${l.override?.unitPriceCents ?? l.unitPriceCents}:${l.qty}:${l.custom ? 1 : 0}:${l.appointmentId ?? ""}:${l.staffId ?? ""}`)
+    .join("|");
+  const [savedTicket, setSavedTicket] = useState(() => ticketKey);
+  const saveChain = useRef(Promise.resolve());
   useEffect(() => {
-    if (held === savedHold) return;
-    const t = setTimeout(() => {
-      const list = held
-        ? held
-            .split(",")
-            .map((x) => ({
-              productId: x.split(":")[0],
-              qty: Number(x.split(":")[1]),
-            }))
-        : [];
-      holdRetailAction(props.sale.id, list).then(
-        (r) => r.ok && setSavedHold(held),
-      );
-    }, 600);
-    return () => clearTimeout(t);
-  }, [held, savedHold, props.sale.id]);
+    if (ticketKey === savedTicket) return;
+    const payload = lines.map(({ kind, refId, name, unitPriceCents, qty, override, staffId, appointmentId, custom }) => ({
+      kind,
+      refId,
+      name,
+      unitPriceCents: override?.unitPriceCents ?? unitPriceCents,
+      qty,
+      priceOverride: override ?? null,
+      staffId: staffId ?? null,
+      appointmentId: appointmentId ?? null,
+      ...(custom ? { custom: true } : {}),
+    }));
+    const key = ticketKey;
+    saveChain.current = saveChain.current.then(async () => {
+      const r = await saveOpenTicketAction(props.sale.id, payload);
+      if (!r.ok) setError(r.error ?? "Couldn't save this ticket. The lines on screen are not stored yet.");
+      else {
+        setSavedTicket(key);
+        setError((e) => (e && e.startsWith("Couldn't save this ticket") ? null : e));
+      }
+    });
+  }, [ticketKey, savedTicket, props.sale.id, lines]);
   const onTicket = (productId: string) =>
     lines
       .filter((l) => l.kind === "product" && l.refId === productId)
@@ -1438,11 +1444,15 @@ export function Pos(props: {
                   Add service
                 </div>
                 <Select
-                  value=""
+                  defaultValue=""
+                  aria-label="Add service"
                   onChange={(e) => {
-                    const id = e.target.value;
+                    const id = e.currentTarget.value;
+                    e.currentTarget.value = "";
                     const s = props.services.find((x) => x.id === id);
                     if (!s) return;
+                    const now = Date.now();
+                    if (addServiceRetry(addLock.current, id, now)) return;
                     const line = {
                       key: key(),
                       kind: s.kind,
@@ -1454,6 +1464,7 @@ export function Pos(props: {
                     const next = addServiceOnce(lines, line, { id: addPick.current ?? "", armed: addPick.current === id }, id);
                     if (next.lines.length === lines.length) return;
                     addPick.current = id;
+                    addLock.current = { id, at: now };
                     queueMicrotask(() => {
                       addPick.current = null;
                     });

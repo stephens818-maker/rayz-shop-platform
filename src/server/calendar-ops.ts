@@ -9,6 +9,7 @@ import { blockChangeDenied, clockBlockChangeDenied } from "@/server/auth/policy"
 import { StaffContext, assertShopAccess, blockCaller, can } from "@/server/auth/staff";
 import { usableReason } from "@/server/block-reasons";
 import { createAppointment, getAvailability, rescheduleAppointment, setAppointmentStatus, staffWallTime } from "@/server/booking";
+import { shopCatalog } from "@/server/catalog";
 import { bookedForReal } from "@/server/calendar-sample";
 import { checkEntry, fillEntry, type EntryDetails } from "@/server/client-entry";
 import { clientPolicy } from "@/server/client-privacy";
@@ -91,6 +92,13 @@ export async function bookForStaff(ctx: StaffContext, input: StaffBookingInput, 
   assertSqueeze(ctx, input.squeezeIn);
   if (ownColumnOnly(ctx) && input.staffId !== ctx.staff.id) throw forbidden("You can only book into your own column");
   if (!input.customerId && !input.customer?.firstName) throw new AppError("bad_request", "Pick a client or enter a name");
+  if (input.endMin != null && Number.isInteger(input.endMin)) {
+    const menu = await shopCatalog(input.shopId);
+    const ids = [input.serviceId, ...new Set(input.addonIds)];
+    const bookedMin = ids.reduce((n, id) => n + (menu.find((s) => s.id === id)?.durationMin ?? 0), 0);
+    if (bookedMin > 0 && input.endMin - input.startMin < bookedMin)
+      throw new AppError("bad_request", `This visit is ${bookedMin} minutes. The end can't be earlier than that.`);
+  }
   const typed = !input.customerId && input.customer ? checkEntry(await clientPolicy(ctx), { ...input.details, phone: input.details?.phone ?? input.customer.phone, email: input.details?.email ?? input.customer.email }) : null;
   const appt = await createAppointment({
     shopRef: input.shopId,
@@ -110,7 +118,9 @@ export async function bookForStaff(ctx: StaffContext, input: StaffBookingInput, 
   if (typed && appt.customer) await fillEntry(appt.customer.id, typed, { actor: ctx.actor, staffId: ctx.staff.id, shopId: input.shopId });
   const endMin = input.endMin;
   const bookedMin = Math.round((new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()) / 60_000);
-  // A dragged slot end may make the visit longer. It never shortens it below the service and add-ons.
+  // A dragged slot end may make the visit longer. An end shorter than the service is refused, not silently kept.
+  if (endMin != null && Number.isInteger(endMin) && endMin - input.startMin < bookedMin)
+    throw new AppError("bad_request", `This visit is ${bookedMin} minutes. The end can't be earlier than that.`);
   if (endMin != null && Number.isInteger(endMin) && endMin % 5 === 0 && endMin > input.startMin && endMin - input.startMin <= 8 * 60 && endMin - input.startMin >= bookedMin) {
     const endsAt = staffWallTime(input.date as LocalDate, endMin);
     await db.update(appointments).set({ endsAt }).where(eq(appointments.id, appt.id));

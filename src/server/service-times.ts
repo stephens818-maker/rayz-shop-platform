@@ -79,6 +79,23 @@ export async function clearStart(appointmentId: string, tx: DBorTx = db) {
   await write(appointmentId, { startedAt: null, startedBy: null }, tx);
 }
 
+/**
+ * Checkout before Start still has to time the cut. Check the client in if needed, then record the start.
+ * A visit that isn't today is left alone so an older ticket can still be paid.
+ */
+export async function startIfNeeded(appointmentId: string, actor: Actor, now = new Date()) {
+  const [a] = await db.select().from(appointments).where(eq(appointments.id, appointmentId));
+  if (!a) throw notFound("Appointment");
+  if (visitDayProblem(a.startsAt, now)) return;
+  if (a.status === "cancelled" || a.status === "no_show" || a.status === "completed") return;
+  if (a.status === "booked" || a.status === "confirmed") {
+    await db.update(appointments).set({ status: "in_service", checkedInAt: a.checkedInAt ?? now }).where(eq(appointments.id, appointmentId));
+  }
+  const [t] = await db.select({ startedAt: appointmentTimes.startedAt, finishedAt: appointmentTimes.finishedAt }).from(appointmentTimes).where(eq(appointmentTimes.appointmentId, appointmentId));
+  if (t?.startedAt || t?.finishedAt) return;
+  await startService(appointmentId, actor, now);
+}
+
 export async function startService(appointmentId: string, actor: Actor, now = new Date()) {
   await db.transaction(async (tx) => {
     const a = await lockAppointment(appointmentId, tx);

@@ -912,6 +912,18 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-19: Round 14 retest, checkout lines survive a reload
+
+No new migration. Next is still `core_0170`. No env change. Ticket #14870, #14880–#14905, and Round 14 ticket #14906 were not voided, and no demo rows were deleted. No money rows were edited. Aliases, production, and env were not touched.
+
+Checkout "Add service" was adding two Beard Trim lines because the control is a select that snaps back to Choose, and the test driver retried the same pick after the one-turn guard had already cleared. The lines also lived only on the screen until Charge, so a reload saved neither. The select is uncontrolled, a retry of the same pick within 600 ms is ignored, and every open-ticket line is saved as it changes. A reload of a new sale keeps exactly one Beard Trim. A $0 Neck Trim custom charge is saved the same way. If the save fails, checkout shows "Couldn't save this ticket. The lines on screen are not stored yet."
+
+A booking end shorter than the service is blocked on the booking panel, Squeeze in, and drag-resize, with "This visit is N minutes. The end can't be earlier than that." The server refuses that end as well.
+
+A fully refunded visit shows Refunded on the visit panel, visit history, and the calendar list. The Appointments report puts it in a Refunded bucket with $0 net collected, and the client visit count leaves it out. Refund asks "Refund $36.30?" before it runs. Void is hidden on a past-day ticket, with a note to refund and enter a one-line reason.
+
+Check out and Send to checkout record the start when Start was not tapped, and Charge still records the finish. The dashboard pace alert goes to `/admin/reports/sales`, and `/admin/reports/sales-summary` redirects there. Labor hours and sales load together, and admin nav links do not prefetch. Clicking a barber name on the calendar opens that barber's day. Clock stays on its own button. Dashboard queries that used to wait in later rounds now share the first round, and the calendar board loads its shops, hours, staff, and appointments together.
+
 ### 2026-12-19: Coralville Dec 12 mirror bugs, tax and card fee stay separate
 
 No new migration. Next is still `core_0170`. No env change. Menu prices were not changed. Ticket #14870 and #14880–#14905 were not voided, and no demo rows were deleted. No money rows were edited.

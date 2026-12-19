@@ -59,6 +59,7 @@ export function AdminNav({ sections }: { sections: { title: string; items: NavIt
                   <Link
                     key={i.href}
                     href={i.href}
+                    prefetch={false}
                     className={cx(
                       "block rounded-md px-2.5 py-1.5",
                       active(i.href) ? "bg-white/10 font-medium text-white" : "hover:bg-white/5 hover:text-white",

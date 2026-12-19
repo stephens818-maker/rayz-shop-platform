@@ -108,6 +108,7 @@ export default async function CustomerPage({
         barber: staff.displayLabel,
         items: sql<string>`(select string_agg(name, ' + ' order by kind, name) from appointment_items i where i.appointment_id = ${appointments.id})`,
         paid: sql<number | null>`(select s.total_cents from sales s where s.appointment_id = ${appointments.id} and s.status <> 'voided' limit 1)`,
+        saleStatus: sql<string | null>`(select s.status from sales s where s.appointment_id = ${appointments.id} and s.status <> 'voided' limit 1)`,
         finished: sql<boolean>`exists (select 1 from appointment_times t where t.appointment_id = ${appointments.id} and t.finished_at is not null)`,
       })
       .from(appointments)
@@ -603,7 +604,7 @@ export default async function CustomerPage({
                     </Td>
                     <Td right>{ownMoney(v.a.shopId) ? formatCents(v.paid ?? v.a.estimateCents) : <span className="text-zinc-400">—</span>}</Td>
                     <Td>
-                      <StatusBadge status={shownBookingStatus(v.a.status, v.finished)} />
+                      <StatusBadge status={shownBookingStatus(v.a.status, v.finished, v.saleStatus)} />
                     </Td>
                     {policy.ratingDetail && <Td className="whitespace-nowrap text-xs">{visitStars.get(v.a.id)?.map((n, k) => <Stars key={k} n={n} />) ?? null}</Td>}
                   </tr>

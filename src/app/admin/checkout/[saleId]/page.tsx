@@ -213,17 +213,24 @@ export default async function CheckoutPage({
               : catalog.find((s) => s.id === i.refId)?.priceCents;
           const family =
             !!i.appointmentId && i.appointmentId !== c.sale.appointmentId;
+          const custom = i.kind === "service" && !i.refId;
+          const override =
+            !custom && menu != null && i.unitPriceCents !== menu
+              ? { unitPriceCents: i.unitPriceCents, reason: i.overrideReason ?? "" }
+              : null;
           return {
             kind: i.kind,
             refId: i.refId,
             name: i.name,
-            unitPriceCents: menu ?? i.unitPriceCents,
+            unitPriceCents: custom ? i.unitPriceCents : (menu ?? i.unitPriceCents),
             qty: i.qty,
             staffId:
               i.staffId && (family || i.staffId !== c.sale.staffId)
                 ? i.staffId
                 : null,
             appointmentId: i.appointmentId,
+            ...(custom ? { custom: true } : {}),
+            ...(override ? { override } : {}),
           };
         })}
         handoff={{

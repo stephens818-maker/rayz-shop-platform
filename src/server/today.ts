@@ -91,9 +91,10 @@ export async function todayAlerts(v: TodayViewer, now: Date = new Date()): Promi
   const name = (id: string | null) => shopRows.find((s) => s.id === id)?.name ?? null;
   const open = shopRows.filter((s) => (s.status === "live" || s.status === "setup") && !closedOn(s, today));
   const ctx: Ctx = { v, has, now, today, shops: shopRows, open, name };
-  if (has("calendar.manage") || has("timesheet.edit")) await refreshClockBlocks(now, open.map((s) => s.id));
+  const clockRefresh = has("calendar.manage") || has("timesheet.edit") ? refreshClockBlocks(now, open.map((s) => s.id)) : Promise.resolve();
 
   const parts = await Promise.all([
+    clockRefresh.then(() => [] as Alert[]),
     has("calendar.manage") ? chairAlerts(ctx) : [],
     has("po.create") ? stockAlerts(ctx) : [],
     has("timeoff.approve") ? timeOffAlerts(ctx) : [],
@@ -898,7 +899,7 @@ async function paceAlerts(c: Ctx): Promise<Alert[]> {
       title: behind.length ? `${behind.map((p) => p.shop).join(", ")} behind last ${formatDate(c.today, "EEEE")}` : `Sales vs last ${formatDate(c.today, "EEEE")} at this time`,
       detail: `So far today ${formatCents(rows.reduce((a, p) => a + p.nowCents, 0))}, vs ${formatCents(rows.reduce((a, p) => a + p.priorCents, 0))} by this time last week.`,
       items: rows.map((p) => ({ label: p.shop, sub: `${formatCents(p.nowCents)} vs ${formatCents(p.priorCents)}${p.change === null ? "" : ` (${pctLabel(p.change)})`}` })),
-      href: "/admin/reports/sales-summary",
+      href: "/admin/reports/sales",
       linkLabel: "Sales",
     },
   ];

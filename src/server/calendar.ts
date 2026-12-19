@@ -47,6 +47,8 @@ export interface CalAppt {
   /** A child's parent: the phone and consent above are theirs. */
   guardian: { id: string; name: string } | null;
   services: string[];
+  /** Service and add-on minutes. The end can't be set shorter than this. */
+  durationMin: number;
   estimateCents: number;
   notes: string | null;
   /** Staff-only star average for the client. */
@@ -377,6 +379,7 @@ export async function loadDayCalendar(
           smsOptIn: !!r.smsOptIn,
           guardian: r.guardianId ? { id: r.guardianId, name: clientName(r.guardianFirst, privacy.show("last_name", r.guardianLast)) } : null,
           services: items.filter((i) => i.appointmentId === r.a.id).map((i) => i.name),
+          durationMin: items.filter((i) => i.appointmentId === r.a.id).reduce((n, i) => n + i.durationMin, 0),
           estimateCents: r.a.estimateCents,
           notes: r.a.notes,
           rating: r.a.customerId ? privacy.stars(ratings.get(r.a.customerId)) : null,

@@ -349,12 +349,12 @@ export async function customerStats(customerId: string, tx: DBorTx = db, now = n
   const chair = (alias: string) => (staffId ? sql`and ${sql.raw(alias)}staff_id = ${staffId}::uuid` : sql``);
   const [row] = (await tx.execute(sql`
     select
-      (select count(*) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed')::int as visits,
+      (select count(*) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed' and not exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = appointments.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = appointments.id))))::int as visits,
       (select count(*) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'no_show')::int as "noShows",
       (select count(*) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'cancelled')::int as cancellations,
       (select count(*) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status in ('booked','confirmed','checked_in','in_service') and starts_at >= ${nowIso})::int as upcoming,
-      (select min(starts_at) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed') as "firstVisit",
-      (select max(starts_at) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed') as "lastVisit",
+      (select min(starts_at) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed' and not exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = appointments.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = appointments.id)))) as "firstVisit",
+      (select max(starts_at) from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed' and not exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = appointments.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = appointments.id)))) as "lastVisit",
       (select coalesce(sum(service_net_cents + product_net_cents), 0) from sales
         where customer_id = ${customerId} ${at("")} and status in ('paid','partially_refunded','refunded'))::int as gross,
       (select coalesce(sum(tip_cents), 0) from sales
@@ -368,7 +368,7 @@ export async function customerStats(customerId: string, tx: DBorTx = db, now = n
         where a.customer_id = ${customerId} ${at("a.")} ${chair("a.")} and a.status = 'completed' and a.source = 'import'
           and not exists (select 1 from sales s where s.appointment_id = a.id
             or (s.customer_id = a.customer_id and s.business_date = (a.starts_at at time zone 'America/Chicago')::date)))::int as "squireVisitSpend",
-      (select staff_id from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed'
+      (select staff_id from appointments where customer_id = ${customerId} ${at("")} ${chair("")} and status = 'completed' and not exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = appointments.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = appointments.id)))
         group by staff_id order by count(*) desc, max(starts_at) desc limit 1) as "usualBarberId"
   `)) as unknown as Record<string, number | string | null>[];
   const ticketSpendCents = Number(row.gross) - Number(row.refunded);

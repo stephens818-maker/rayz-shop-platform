@@ -65,6 +65,7 @@ export async function loadAppointmentList(
       firstName: customers.firstName,
       lastName: customers.lastName,
       saleId: sales.id,
+      saleStatus: sales.status,
       finished: sql<boolean>`exists (select 1 from appointment_times t where t.appointment_id = ${appointments.id} and t.finished_at is not null)`,
     })
     .from(appointments)
@@ -100,7 +101,7 @@ export async function loadAppointmentList(
       date: localDateOf(r.a.startsAt),
       startMin: localMinutesOf(r.a.startsAt),
       endMin: localMinutesOf(r.a.endsAt),
-      status: shownBookingStatus(r.a.status, r.finished),
+      status: shownBookingStatus(r.a.status, r.finished, r.saleStatus),
       source: r.a.source,
       barber: r.barber,
       staffId: r.a.staffId,

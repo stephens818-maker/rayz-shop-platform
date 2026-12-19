@@ -60,7 +60,7 @@ export async function loadBrandBoard(shopIds: readonly string[], date: LocalDate
   const from = startOfLocalDay(date);
   const to = endOfLocalDay(date);
   const wd = weekdayOf(date);
-  const [shopRows, hours, closures, links] = await Promise.all([
+  const [shopRows, hours, closures, links, scheds, daysOn, blocks, appts, show] = await Promise.all([
     db.select({ id: shops.id, name: shops.name }).from(shops).where(inArray(shops.id, ids)).orderBy(asc(shops.name)),
     db.select().from(shopHours).where(and(inArray(shopHours.shopId, ids), eq(shopHours.weekday, wd))),
     db.select().from(shopClosures).where(and(inArray(shopClosures.shopId, ids), eq(shopClosures.date, date))),
@@ -70,14 +70,10 @@ export async function loadBrandBoard(shopIds: readonly string[], date: LocalDate
       .innerJoin(staff, eq(staff.id, staffShops.staffId))
       .where(and(inArray(staffShops.shopId, ids), eq(staff.active, true), eq(staff.kind, "person")))
       .orderBy(asc(staff.displayLabel)),
-  ]);
-  const people = [...new Set(links.map((l) => l.id))];
-  const none = ["00000000-0000-0000-0000-000000000000"];
-  const [scheds, daysOn, blocks, appts, show] = await Promise.all([
     db
       .select()
       .from(staffSchedules)
-      .where(and(inArray(staffSchedules.shopId, ids), eq(staffSchedules.weekday, wd), inArray(staffSchedules.staffId, people.length ? people : none))),
+      .where(and(inArray(staffSchedules.shopId, ids), eq(staffSchedules.weekday, wd))),
     db
       .select()
       .from(staffDaysOn)
@@ -85,7 +81,7 @@ export async function loadBrandBoard(shopIds: readonly string[], date: LocalDate
     db
       .select()
       .from(timeBlocks)
-      .where(and(inArray(timeBlocks.staffId, people.length ? people : none), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from), or(isNull(timeBlocks.shopId), inArray(timeBlocks.shopId, ids)))),
+      .where(and(lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from), or(isNull(timeBlocks.shopId), inArray(timeBlocks.shopId, ids)))),
     db
       .select({ a: appointments, first: customers.firstName, last: customers.lastName })
       .from(appointments)

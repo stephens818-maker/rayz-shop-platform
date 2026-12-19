@@ -25,7 +25,7 @@ export function platformOf(source: string): Platform {
   return "in_shop";
 }
 
-export const APPOINTMENT_STATUSES = ["booked", "confirmed", "checked_in", "in_service", "completed", "cancelled", "no_show"] as const;
+export const APPOINTMENT_STATUSES = ["booked", "confirmed", "checked_in", "in_service", "completed", "refunded", "cancelled", "no_show"] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
   booked: "Booked",
@@ -33,6 +33,7 @@ export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
   checked_in: "Checked in",
   in_service: "In the chair",
   completed: "Completed",
+  refunded: "Refunded",
   cancelled: "Cancelled",
   no_show: "No-show",
 };

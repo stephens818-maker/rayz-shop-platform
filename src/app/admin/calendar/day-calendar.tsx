@@ -26,7 +26,7 @@ import { useHotkeys } from "@/components/hotkeys";
 import { columnsThatFit } from "@/domain/calendar-layout";
 import { clearVisitOffered, restoreOffered, shownBookingStatus } from "@/domain/booking-status";
 import { deskPin } from "@/components/desk-pin";
-import { canDragAppointment, resizeEndMin } from "@/domain/calendar-desk";
+import { canDragAppointment, endShorterThanService, resizeEndMin } from "@/domain/calendar-desk";
 import { toast } from "@/components/toast";
 import { useAction as useServerAction } from "@/components/use-action";
 import { ClientHitRow, FamilyPickList } from "@/components/client-hit";
@@ -837,7 +837,7 @@ export function DayCalendar({
 
 const COLUMN_PUNCH = { in: "Clock in", out: "Clock out", break_start: "Out to lunch", break_end: "In from lunch" } as const;
 
-function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: string; label: string }) {
+function ColumnClock({ staffId, shopId }: { staffId: string; shopId: string }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<{ state: string; next: (keyof typeof COLUMN_PUNCH)[]; since: string | null } | null>(null);
   const [staffPin, setStaffPin] = useState("");
@@ -856,14 +856,14 @@ function ColumnClock({ staffId, shopId, label }: { staffId: string; shopId: stri
       <button
         type="button"
         data-testid="staff-clock"
-        className="max-w-full truncate text-left text-sm font-semibold underline-offset-2 hover:underline"
+        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-200 hover:bg-zinc-50"
         onClick={() => {
           const next = !open;
           setOpen(next);
           if (next) load();
         }}
       >
-        {label}
+        Clock
       </button>
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-56 space-y-2 rounded-lg bg-white p-3 text-left shadow-lg ring-1 ring-zinc-200" data-testid="column-clock">
@@ -1038,11 +1038,13 @@ function Column({
             className="h-2.5 w-2.5 shrink-0 rounded-full"
             style={{ background: col.color }}
           />
-          {canClock ? (
-            <ColumnClock staffId={col.id} shopId={data.shop.id} label={col.label} />
-          ) : (
-            <span className="truncate text-sm font-semibold">{col.label}</span>
-          )}
+          <Link
+            href={`/admin/calendar?shop=${data.shop.id}&staff=${col.id}&date=${data.date}`}
+            className="min-w-0 truncate text-left text-sm font-semibold underline-offset-2 hover:underline"
+          >
+            {col.label}
+          </Link>
+          {canClock && <ColumnClock staffId={col.id} shopId={data.shop.id} />}
           {celebrating.length > 0 && (
             <span
               className="shrink-0 rounded-full bg-amber-100 p-0.5 ring-1 ring-amber-300"
@@ -1329,14 +1331,17 @@ function Column({
                       const origin = e.clientY;
                       const saved = a.endMin;
                       const startEnd = ends[a.id] ?? saved;
+                      const minLen = Math.max(15, a.durationMin);
                       const move = (ev: PointerEvent) => {
-                        const endMin = resizeEndMin(a.startMin, startEnd, ev.clientY - origin, PX);
+                        const endMin = resizeEndMin(a.startMin, startEnd, ev.clientY - origin, PX, minLen);
                         setEnds((m) => ({ ...m, [a.id]: endMin }));
                       };
                       const up = (ev: PointerEvent) => {
                         window.removeEventListener("pointermove", move);
                         window.removeEventListener("pointerup", up);
-                        const endMin = resizeEndMin(a.startMin, startEnd, ev.clientY - origin, PX);
+                        const rawEnd = resizeEndMin(a.startMin, startEnd, ev.clientY - origin, PX, 15);
+                        const endMin = resizeEndMin(a.startMin, startEnd, ev.clientY - origin, PX, minLen);
+                        if (rawEnd < a.startMin + minLen) toast(`This visit is ${a.durationMin} minutes. The end can't be earlier than that.`);
                         if (endMin === saved) {
                           setEnds((m) => {
                             if (!(a.id in m)) return m;
@@ -2930,6 +2935,9 @@ function NewPanel({
             />
           </Field>
           {error && <Notice tone="red">{error}</Notice>}
+          {visitMin() > 0 && endShorterThanService(fromHHMM(time), fromHHMM(endTime), visitMin()) && (
+            <Notice tone="red">This visit is {visitMin()} minutes. The end can&apos;t be earlier than that.</Notice>
+          )}
           <Button
             className="w-full"
             size="lg"
@@ -2937,6 +2945,7 @@ function NewPanel({
               pending ||
               !serviceId ||
               fromHHMM(endTime) <= fromHHMM(time) ||
+              endShorterThanService(fromHHMM(time), fromHHMM(endTime), visitMin()) ||
               (!finderPick && !!loaded && !isOpen && !squeeze)
             }
             onClick={() =>

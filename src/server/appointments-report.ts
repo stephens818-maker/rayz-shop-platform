@@ -36,19 +36,22 @@ interface Row {
   totalCents: number | null;
   tipCents: number | null;
   methods: string[] | null;
+  saleStatus: string | null;
+  refundedCents: number | null;
 }
 
 /** Appointments by the day they're for, with their ticket and how it was paid. Capped so a year at every shop still loads. */
 export async function appointmentRows(scope: ReportScope, limit = 20000): Promise<Row[]> {
-  return rows<Row>(sql`
+  const found = await rows<Row>(sql`
     select a.id, a.code, a.shop_id "shopId", a.staff_id "staffId", to_char(a.starts_at at time zone 'America/Chicago', 'YYYY-MM-DD') as day,
       to_char(a.starts_at at time zone 'America/Chicago', 'HH24:MI') as time, a.status, a.source, a.estimate_cents "estimateCents",
       (select string_agg(i.name, ', ' order by i.kind, i.name) from appointment_items i where i.appointment_id = a.id) services,
-      s.total_cents "totalCents", s.tip_cents "tipCents",
+      s.total_cents "totalCents", s.tip_cents "tipCents", s.status "saleStatus",
+      (select coalesce(sum(r.amount_cents), 0)::int from refunds r where r.sale_id = s.id and r.kind = 'refund') "refundedCents",
       (select array_agg(distinct p.method::text) from payments p where p.sale_id = s.id and p.status in ('succeeded', 'refunded', 'partially_refunded')) methods
     from appointments a
     left join lateral (
-      select s.id, s.total_cents, s.tip_cents from sales s
+      select s.id, s.total_cents, s.tip_cents, s.status from sales s
       where s.status in ${PAID} and (s.appointment_id = a.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = a.id))
       order by s.created_at limit 1
     ) s on true
@@ -56,6 +59,11 @@ export async function appointmentRows(scope: ReportScope, limit = 20000): Promis
       ${staffFilter(sql`a.staff_id`, scope)}
     order by a.starts_at desc
     limit ${limit}`);
+  return found.map((r) => {
+    const refunded = r.saleStatus === "refunded";
+    const collected = r.totalCents == null ? null : refunded ? 0 : Math.max(0, r.totalCents - (r.refundedCents ?? 0));
+    return { ...r, status: r.status === "completed" && refunded ? "refunded" : r.status, totalCents: collected };
+  });
 }
 
 const option = (param: string, label: string, value: string | null, choices: [string, string][]): ReportOption => ({
@@ -75,6 +83,7 @@ export async function appointmentsReportData(scope: ReportScope, loc: ViewCtx, p
   const all = await appointmentRows(scope);
   const r = all.filter((x) => matchesFilters(x, f));
   const done = r.filter((x) => x.status === "completed").length;
+  const refunded = r.filter((x) => x.status === "refunded").length;
   const cancelled = r.filter((x) => x.status === "cancelled").length;
   const noShows = r.filter((x) => x.status === "no_show").length;
   const collected = r.reduce((a, x) => a + (x.totalCents ?? 0), 0);
@@ -85,13 +94,13 @@ export async function appointmentsReportData(scope: ReportScope, loc: ViewCtx, p
     listTable(loc, {
       id,
       title,
-      columns: [text(label), int("Appointments"), int("Completed"), int("Cancelled"), int("No-shows"), money("Collected")],
+      columns: [text(label), int("Appointments"), int("Completed"), int("Refunded"), int("Cancelled"), int("No-shows"), money("Collected")],
       rows: r.map((x) => {
         const k = keyOf(x);
         return {
           shopId: x.shopId,
           key: k,
-          cells: [labelOf(k), 1, x.status === "completed" ? 1 : 0, x.status === "cancelled" ? 1 : 0, x.status === "no_show" ? 1 : 0, x.totalCents ?? 0] as Cell[],
+          cells: [labelOf(k), 1, x.status === "completed" ? 1 : 0, x.status === "refunded" ? 1 : 0, x.status === "cancelled" ? 1 : 0, x.status === "no_show" ? 1 : 0, x.totalCents ?? 0] as Cell[],
         };
       }),
       merge: true,
@@ -102,6 +111,7 @@ export async function appointmentsReportData(scope: ReportScope, loc: ViewCtx, p
     stats: [
       { label: "Appointments", value: String(r.length), hint: r.length === all.length ? undefined : `of ${all.length} before filters` },
       { label: "Completed", value: String(done), hint: pct(done) },
+      { label: "Refunded", value: String(refunded), hint: pct(refunded) },
       { label: "Cancelled / no-show", value: `${cancelled} / ${noShows}`, hint: `${pct(cancelled)} / ${pct(noShows)}`, tone: noShows > 0 ? "down" : undefined },
       { label: "Collected", value: formatCents(collected), hint: `${formatCents(booked)} booked` },
     ],

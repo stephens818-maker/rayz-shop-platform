@@ -118,7 +118,10 @@ export interface LaborRow {
  */
 export async function laborRows(shopIds: readonly string[], from: LocalDate, to: LocalDate, staffIds: readonly string[] | null): Promise<LaborRow[]> {
   if (!shopIds.length) return [];
-  const { slices, entries, settings } = await hoursSlices(from, to, staffIds);
+  const [{ slices, entries, settings }, sales] = await Promise.all([
+    hoursSlices(from, to, staffIds),
+    payrollSalesBetween({ shopIds: [...shopIds], staffIds: staffIds ? [...staffIds] : null }, from, to),
+  ]);
   // Same hundredths payroll uses: each local day's minutes, rounded once, then added.
   const workedCenti = new Map<string, number>();
   for (const d of dailyHours(entries)) {
@@ -128,7 +131,6 @@ export async function laborRows(shopIds: readonly string[], from: LocalDate, to:
   }
   const ot = new Map<string, number>();
   for (const s of slices) if (shopIds.includes(s.shopId) && s.weekStart >= from && s.weekStart <= to) ot.set(`${s.staffId}|${s.shopId}`, (ot.get(`${s.staffId}|${s.shopId}`) ?? 0) + s.ot);
-  const sales = await payrollSalesBetween({ shopIds: [...shopIds], staffIds: staffIds ? [...staffIds] : null }, from, to);
   const keys = new Set([...workedCenti.keys(), ...ot.keys(), ...sales.filter((s) => s.serviceSalesCents || s.productSalesCents).map((s) => `${s.staffId}|${s.shopId}`)]);
   const ids = [...new Set([...keys].map((k) => k.split("|")[0]))];
   const rates = ids.length ? await db.select().from(payrollRates).where(inArray(payrollRates.staffId, ids)) : [];

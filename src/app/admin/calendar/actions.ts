@@ -24,6 +24,8 @@ import {
   unblockForStaff,
 } from "@/server/calendar-ops";
 import { openSaleForAppointment } from "@/server/checkout";
+import { ticketAppointmentIds } from "@/server/family-ticket";
+import { startIfNeeded } from "@/server/service-times";
 import { clockPulse } from "@/server/clock-live";
 import { sendToCheckout } from "@/server/combined-checkout";
 import { searchClients } from "@/server/client-search";
@@ -148,6 +150,8 @@ export async function startCheckoutAction(appointmentId: string, pin?: DeskPin) 
     const ctx = await withDesk(await requireStaff(), pin);
     await loadAppt(ctx, appointmentId, "checkout.any");
     const sale = await openSaleForAppointment(appointmentId, ctx.actor);
+    const ids = [sale.appointmentId, ...(await ticketAppointmentIds(sale.id))].filter((id): id is string => !!id);
+    for (const id of ids) await startIfNeeded(id, ctx.actor);
     return { saleId: sale.id, status: sale.status };
   });
 }
