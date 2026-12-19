@@ -104,6 +104,7 @@ export const STATUS_LABEL: Record<string, string> = {
   in_service: "In chair",
   finished: "Finished",
   completed: "Completed",
+  refunded: "Refunded",
   cancelled: "Cancelled",
   no_show: "No-show",
 };

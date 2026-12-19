@@ -5,8 +5,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { refunds, sales } from "@/db/schema";
 import { safe } from "@/server/action";
-import { assertSteppedUp } from "@/server/auth/sessions";
 import { canAny, requireStaff } from "@/server/auth/staff";
+import { refreshBadges } from "@/server/badges";
 import { assignRefundLines, refundSale, voidSale } from "@/server/checkout";
 import { forbidden, notFound } from "@/server/errors";
 import { Approval, ApprovalPermission, approvedFor } from "@/server/manager-approval";
@@ -31,7 +31,7 @@ async function guard(saleId: string, perm: ApprovalPermission, approval: Approva
   const sale = await db.query.sales.findFirst({ where: eq(sales.id, saleId), columns: { shopId: true, staffId: true } });
   if (!sale) throw notFound("Sale");
   if (!ctx.permissions.has(perm) && !canAny(ctx, ["sales.view", "checkout.any"])) throw forbidden(DENIED[perm]);
-  const { actor, limitCents } = await approvedFor(ctx, sale.shopId, perm, approval);
+  const { actor, limitCents } = await approvedFor(ctx, sale.shopId, perm, approval, new Date(), perm === "sales.refund");
   return { ctx, actor, limitCents };
 }
 
@@ -62,10 +62,10 @@ export async function refundAction(
   approval?: Approval | null,
 ) {
   return safe(async () => {
-    const { ctx, actor, limitCents } = await guard(input.saleId, "sales.refund", approval);
-    // A manager's PIN typed for this refund is its own fresh check; without one, the person refunding confirms it's them.
-    if (!actor.approvedBy) await assertSteppedUp(ctx, "refund");
+    const { actor, limitCents } = await guard(input.saleId, "sales.refund", approval);
     const r = await refundSale({ ...input, actor, maxCents: limitCents });
+    const sale = await db.query.sales.findFirst({ where: eq(sales.id, input.saleId), columns: { customerId: true, status: true } });
+    if (sale?.customerId && sale.status === "refunded") await refreshBadges([sale.customerId], new Date());
     revalidatePath(`/admin/sales/${input.saleId}`);
     return { refundedCents: r.refundedCents, giftCardsVoided: r.giftCardsVoided };
   });

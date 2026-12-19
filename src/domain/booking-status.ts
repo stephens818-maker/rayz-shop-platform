@@ -3,7 +3,8 @@
  * stored status `in_service`, because checkout still requires that. Once the service is finished,
  * both places say Finished. The row stays in_service until checkout.
  */
-export function shownBookingStatus(status: string, finished: boolean): string {
+export function shownBookingStatus(status: string, finished: boolean, saleStatus?: string | null): string {
+  if (status === "completed" && saleStatus === "refunded") return "refunded";
   return status === "in_service" && finished ? "finished" : status;
 }
 

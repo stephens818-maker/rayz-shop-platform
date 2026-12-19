@@ -77,6 +77,8 @@ export interface DayContextOptions {
   ignoreAppointmentIds?: readonly string[];
   /** Staff-side booking ignores lead time / window limits. */
   staffOverride?: boolean;
+  /** Owner or manager booking a time earlier today. */
+  allowPast?: boolean;
 }
 
 export async function loadDayInput(shop: Shop, date: LocalDate, opts: DayContextOptions, tx: DBorTx = db): Promise<DayAvailabilityInput> {
@@ -140,6 +142,7 @@ export async function loadDayInput(shop: Shop, date: LocalDate, opts: DayContext
     minLeadMin: opts.staffOverride ? 0 : shop.minLeadMinutes,
     daysOn,
     now,
+    allowPast: !!opts.allowPast,
     ignoreAppointmentId: opts.ignoreAppointmentId,
     ignoreAppointmentIds: opts.ignoreAppointmentIds,
     early: clock.early,
@@ -168,6 +171,7 @@ export interface AvailabilityQuery {
   now?: Date;
   ignoreAppointmentId?: string;
   staffOverride?: boolean;
+  allowPast?: boolean;
 }
 
 async function resolveBooking(q: Pick<AvailabilityQuery, "shopRef" | "serviceId" | "addonIds" | "barberRef" | "staffOverride">, tx: DBorTx = db) {
@@ -227,6 +231,7 @@ export async function dayOpenings(q: AvailabilityQuery & { ignoreAppointmentIds?
     ignoreAppointmentId: q.ignoreAppointmentId,
     ignoreAppointmentIds: q.ignoreAppointmentIds,
     staffOverride: q.staffOverride,
+    allowPast: q.allowPast,
   });
   const openings = computeDaySlots(input).flatMap((slot) =>
     slot.staffIds.map((staffId) => {
@@ -250,6 +255,7 @@ export async function getAvailability(q: AvailabilityQuery) {
     now,
     ignoreAppointmentId: q.ignoreAppointmentId,
     staffOverride: q.staffOverride,
+    allowPast: q.allowPast,
   });
   const slots = computeDaySlots(input).map((s) => ({
     startsAt: new Date(s.start).toISOString(),
@@ -310,6 +316,8 @@ export interface CreateAppointmentInput {
    * into buffer time or outside hours. Never over another service or time off. Audit-logged.
    */
   squeezeIn?: boolean;
+  /** Owner or manager entering a start earlier today. Logged. Online booking never sets this. */
+  allowPast?: boolean;
   /** Where the client's consent answers came from (the app or website); unset is staff for staff bookings, else the website. */
   consent?: ConsentContext;
   /** I14: a signed-out web booking. It never lands on an existing profile until that phone signs in with a code. */
@@ -385,7 +393,8 @@ export async function bookInTx(input: CreateAppointmentInput, tx: DBorTx) {
         : null;
     if (input.customerId && !customer) throw notFound("Customer");
 
-    const day = await loadDayInput(r.shop, date, { durationMin: r.durationMin, staffIds: r.staffIds, plans: r.plans, now, staffOverride }, tx);
+    const allowPast = !!input.allowPast && staffOverride && date === todayLocal(now) && start.getTime() < now.getTime();
+    const day = await loadDayInput(r.shop, date, { durationMin: r.durationMin, staffIds: r.staffIds, plans: r.plans, now, staffOverride, allowPast }, tx);
     const t = start.getTime();
     let squeeze: { bypasses: string[] } | null = null;
     let free: string[];
@@ -484,7 +493,8 @@ export async function bookInTx(input: CreateAppointmentInput, tx: DBorTx) {
           );
           return a;
         });
-        await audit(input.actor, "appointment.create", "appointment", appt.id, { source: input.source, staffId, startsAt: start.toISOString() }, r.shop.id, tx);
+        await audit(input.actor, "appointment.create", "appointment", appt.id, { source: input.source, staffId, startsAt: start.toISOString(), addonIds: input.addonIds ?? [] }, r.shop.id, tx);
+        if (allowPast) await audit(input.actor, "appointment.back_entry", "appointment", appt.id, { startsAt: start.toISOString(), staffId }, r.shop.id, tx);
         if (input.source === "walk_in") await recordArrival(appt.id, input.actor, tx, now);
         if (squeeze) {
           await audit(

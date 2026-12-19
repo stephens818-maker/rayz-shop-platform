@@ -1,9 +1,9 @@
 import "server-only";
 import { and, eq, gt, lt, ne, notInArray } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, staffShops, timeBlocks } from "@/db/schema";
+import { appointmentItems, appointments, staffShops, timeBlocks } from "@/db/schema";
 import { selfBlockProblem } from "@/domain/staff-time";
-import { isValidLocalDate, localMinutesOf, type LocalDate } from "@/lib/time";
+import { isValidLocalDate, localMinutesOf, todayLocal, type LocalDate } from "@/lib/time";
 import { audit } from "@/server/audit";
 import { blockChangeDenied, clockBlockChangeDenied } from "@/server/auth/policy";
 import { StaffContext, assertShopAccess, blockCaller, can } from "@/server/auth/staff";
@@ -48,7 +48,8 @@ export async function staffOpenings(ctx: StaffContext, input: { shopId: string; 
   assertShopAccess(ctx, input.shopId);
   if (ownColumnOnly(ctx) && input.staffId !== ctx.staff.id) throw forbidden("You can only book into your own column");
   if (!isValidLocalDate(input.date)) throw new AppError("bad_request", "Pick a date");
-  const a = await getAvailability({ shopRef: input.shopId, date: input.date, serviceId: input.serviceId, addonIds: input.addonIds, barberRef: input.staffId, staffOverride: true });
+  const allowPast = can(ctx, "calendar.manage") && input.date === todayLocal();
+  const a = await getAvailability({ shopRef: input.shopId, date: input.date, serviceId: input.serviceId, addonIds: input.addonIds, barberRef: input.staffId, staffOverride: true, allowPast });
   return { durationMin: a.durationMin, starts: a.slots.map((s) => localMinutesOf(s.startsAt)), reason: a.reason, canSqueeze: can(ctx, "calendar.squeeze_in") };
 }
 
@@ -94,7 +95,7 @@ export async function bookForStaff(ctx: StaffContext, input: StaffBookingInput, 
   const appt = await createAppointment({
     shopRef: input.shopId,
     serviceId: input.serviceId,
-    addonIds: input.addonIds,
+    addonIds: [...new Set(input.addonIds)],
     barberRef: input.staffId,
     startsAt: staffWallTime(input.date, input.startMin),
     customerId: input.customerId ?? null,
@@ -103,11 +104,14 @@ export async function bookForStaff(ctx: StaffContext, input: StaffBookingInput, 
     notes: input.notes || null,
     source: "staff",
     squeezeIn: input.squeezeIn,
+    allowPast: can(ctx, "calendar.manage"),
     actor: via === "staff_app" ? { ...ctx.actor, label: `${ctx.actor.label} (staff app)` } : ctx.actor,
   });
   if (typed && appt.customer) await fillEntry(appt.customer.id, typed, { actor: ctx.actor, staffId: ctx.staff.id, shopId: input.shopId });
   const endMin = input.endMin;
-  if (endMin != null && Number.isInteger(endMin) && endMin % 5 === 0 && endMin > input.startMin && endMin - input.startMin <= 8 * 60) {
+  const bookedMin = Math.round((new Date(appt.endsAt).getTime() - new Date(appt.startsAt).getTime()) / 60_000);
+  // A dragged slot end may make the visit longer. It never shortens it below the service and add-ons.
+  if (endMin != null && Number.isInteger(endMin) && endMin % 5 === 0 && endMin > input.startMin && endMin - input.startMin <= 8 * 60 && endMin - input.startMin >= bookedMin) {
     const endsAt = staffWallTime(input.date as LocalDate, endMin);
     await db.update(appointments).set({ endsAt }).where(eq(appointments.id, appt.id));
     return { ...appt, endsAt };
@@ -124,6 +128,9 @@ export async function resizeForStaff(ctx: StaffContext, id: string, date: string
   const startMin = localMinutesOf(a.startsAt);
   if (endMin <= startMin) throw new AppError("bad_request", "The end has to be after the start");
   if (endMin - startMin > 8 * 60) throw new AppError("bad_request", "That's longer than a visit on the book. Pick a shorter end.");
+  const items = await db.select({ durationMin: appointmentItems.durationMin }).from(appointmentItems).where(eq(appointmentItems.appointmentId, a.id));
+  const serviceMin = items.reduce((n, i) => n + i.durationMin, 0);
+  if (serviceMin > 0 && endMin - startMin < serviceMin) throw new AppError("bad_request", `This visit is ${serviceMin} minutes. The end can't be earlier than that.`);
   const endsAt = staffWallTime(date as LocalDate, endMin);
   const clash = await db
     .select({ id: appointments.id })

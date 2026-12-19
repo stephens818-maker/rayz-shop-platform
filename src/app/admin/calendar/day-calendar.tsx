@@ -288,6 +288,7 @@ export function DayCalendar({
     callIns: boolean;
     clockBlocks: boolean;
     family: boolean;
+    backEntry: boolean;
     clock: boolean;
     clockOthers: boolean;
   };
@@ -434,7 +435,7 @@ export function DayCalendar({
     total: active.length,
     waiting: all.filter((a) => a.status === "checked_in").length,
     inChair: all.filter((a) => shownBookingStatus(a.status, !!a.times?.finished) === "in_service").length,
-    done: all.filter((a) => a.status === "completed").length,
+    done: all.filter((a) => a.status === "completed" && a.saleStatus !== "refunded").length,
     est: active.reduce((s, a) => s + a.estimateCents, 0),
   };
   const heldCount = all.filter((a) => a.clockHold).length;
@@ -822,6 +823,8 @@ export function DayCalendar({
               services={services}
               entry={canManage.entry}
               canFamily={canManage.family}
+              backEntry={!!canManage.backEntry}
+              nowMin={nowMin}
               reasons={reasons}
               onDone={() => setPanel(null)}
             />
@@ -1221,7 +1224,7 @@ function Column({
           const shownStart =
             drag.moved?.id === a.id ? drag.moved.startMin : a.startMin;
           const movable = !readOnly && canDragAppointment(a.status);
-          const shown = shownBookingStatus(a.status, !!a.times?.finished);
+          const shown = shownBookingStatus(a.status, !!a.times?.finished, a.saleStatus);
           const shownEnd = ends[a.id] ?? a.endMin;
           const hh = h(a.startMin, shownEnd);
           return (
@@ -1888,7 +1891,7 @@ function ApptPanel({
   const [canceling, setCanceling] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const s = appt.status;
-  const shown = shownBookingStatus(s, !!appt.times?.finished);
+  const shown = shownBookingStatus(s, !!appt.times?.finished, appt.saleStatus);
   const open = ["booked", "confirmed", "checked_in", "in_service"].includes(s);
   const checkout = () =>
     run(
@@ -2157,7 +2160,7 @@ function ApptPanel({
           variant="secondary"
           className="w-full"
         >
-          View receipt
+          {appt.saleStatus === "refunded" ? "View refunded receipt" : "Refund or view receipt"}
         </LinkButton>
       )}
       {clearVisitOffered(s, !!appt.times?.finished, appt.ticketVoided) && (
@@ -2451,6 +2454,8 @@ function NewPanel({
   services,
   entry,
   canFamily,
+  backEntry,
+  nowMin,
   reasons,
   onDone,
 }: {
@@ -2461,6 +2466,8 @@ function NewPanel({
   services: Svc[];
   entry: EntryField[];
   canFamily: boolean;
+  backEntry: boolean;
+  nowMin: number | null;
   reasons: PickReason[];
   onDone: () => void;
 }) {
@@ -2491,6 +2498,11 @@ function NewPanel({
   const [details, setDetails] = useState<EntryValues>({});
   const [notes, setNotes] = useState("");
   const [endTime, setEndTime] = useState(hhmm(endMin));
+  const visitMin = () => {
+    const main = services.find((s) => s.id === serviceId)?.durationMin ?? 0;
+    const extra = addonIds.reduce((n, id) => n + (services.find((s) => s.id === id)?.durationMin ?? 0), 0);
+    return main + extra;
+  };
   const [reasonId, setReasonId] = useState<string | null>(
     reasons[0]?.id ?? null,
   );
@@ -2537,6 +2549,12 @@ function NewPanel({
   } | null>(null);
   const [squeeze, setSqueeze] = useState(false);
   const openingsKey = `${serviceId}|${addonIds.join(",")}`;
+  useEffect(() => {
+    const main = services.find((s) => s.id === serviceId)?.durationMin ?? 0;
+    const extra = addonIds.reduce((n, id) => n + (services.find((s) => s.id === id)?.durationMin ?? 0), 0);
+    const len = main + extra;
+    if (len > 0) setEndTime(hhmm(Math.min(24 * 60, fromHHMM(time) + len)));
+  }, [serviceId, addonIds, time, services]);
   useEffect(() => {
     if (!serviceId) return;
     let live = true;
@@ -2721,7 +2739,10 @@ function NewPanel({
           <Field label="Service">
             <Select
               value={serviceId}
-              onChange={(e) => setServiceId(e.target.value)}
+              onChange={(e) => {
+                setServiceId(e.target.value);
+                setAddonIds([]);
+              }}
             >
               {mains.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -2934,7 +2955,7 @@ function NewPanel({
                               {
                                 customerId: forWho ?? picked.id,
                                 serviceId,
-                                addonIds,
+                                addonIds: addonIds.filter((id) => addons.some((a) => a.id === id)),
                                 staffId: col.id,
                                 timing: "same_time" as const,
                               },
@@ -2954,7 +2975,7 @@ function NewPanel({
                             startMin: fromHHMM(time),
                             endMin: fromHHMM(endTime),
                             serviceId,
-                            addonIds,
+                            addonIds: addonIds.filter((id) => addons.some((a) => a.id === id)),
                             customerId: picked ? (forWho ?? picked.id) : null,
                             customer: picked
                               ? null
@@ -2972,8 +2993,11 @@ function NewPanel({
           >
             {finderPick
               ? `Book all ${finderPick.seats.length}, ${fmtClock(finderPick.startsAt)} – ${fmtClock(finderPick.endsAt)}`
-              : `${squeeze && !isOpen ? "Squeeze in" : "Book"} ${label(fromHHMM(time))}–${label(fromHHMM(endTime))}`}
+              : `${squeeze && !isOpen ? "Squeeze in" : "Book"} ${label(fromHHMM(time))}–${label(fromHHMM(endTime))}${addonIds.length ? ` · ${addonIds.length} add-on${addonIds.length === 1 ? "" : "s"}` : ""}`}
           </Button>
+          {backEntry && nowMin !== null && fromHHMM(time) < nowMin && (
+            <p className="text-xs text-zinc-500">Earlier today. This back-entry is logged.</p>
+          )}
         </div>
       ) : (
         <div className="space-y-3">

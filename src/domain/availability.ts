@@ -91,6 +91,8 @@ export interface DayAvailabilityInput {
   early?: EarlyOpening[];
   /** Extra working days on this date, added to the weekly schedule (even on a day the shop is normally closed). */
   daysOn?: DayOn[];
+  /** Owner or manager entering a visit earlier today. Online booking never sets this. */
+  allowPast?: boolean;
 }
 
 /** Bookable time before a scheduled stretch. `end` is that stretch's start; its slots count back from there, so the day's grid doesn't move. */
@@ -260,7 +262,8 @@ function fits(plan: StaffPlan, start: number, work: Span[], busy: Span[]): boole
 }
 
 const nowOf = (input: DayAvailabilityInput) => (input.now === undefined ? Date.now() : ms(input.now));
-const earliestStart = (input: DayAvailabilityInput, plan?: StaffPlan) => nowOf(input) + (plan?.leadMin ?? input.minLeadMin ?? 0) * 60_000;
+const earliestStart = (input: DayAvailabilityInput, plan?: StaffPlan) =>
+  input.allowPast ? startOfLocalDay(input.date).getTime() : nowOf(input) + (plan?.leadMin ?? input.minLeadMin ?? 0) * 60_000;
 /** Past this barber's booking window for clients. */
 const beyondWindow = (input: DayAvailabilityInput, plan: StaffPlan) => plan.windowDays !== undefined && input.date > addDays(todayLocal(new Date(nowOf(input))), plan.windowDays);
 
@@ -377,7 +380,7 @@ export function squeezeCheck(input: DayAvailabilityInput, staffId: string, start
   const plan = planFor(input, staffId);
   if (plan.durationMin <= 0) return { ok: false, reason: "Pick a service" };
   const now = input.now === undefined ? Date.now() : ms(input.now);
-  if (start < now) return { ok: false, reason: "That time has already passed" };
+  if (start < now && !(input.allowPast && start >= startOfLocalDay(input.date).getTime())) return { ok: false, reason: "That time has already passed" };
   const h = holdAt(plan, start);
   if (blockSpans(input, staffId).some((b) => overlaps(b, h.service))) return { ok: false, reason: "The barber has time off then" };
   const services = input.appointments.filter((a) => isBusy(input, a, staffId)).map((a) => ({ start: ms(a.startsAt), end: ms(a.endsAt) }));

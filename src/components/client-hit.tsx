@@ -58,7 +58,10 @@ export function FamilyPickList({ hits, onPick, title }: { hits: ClientHit[]; onP
   return (
     <>
       {title && <div className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-400">{title}</div>}
-      {groupFamilies(hits).map(({ hit, kids }) => (
+      {hits.some((h) => h.matched.some((m) => m.startsWith("Ticket #"))) && hits.some((h) => !h.matched.some((m) => m.startsWith("Ticket #")) || h.matched.some((m) => m.startsWith("Client #"))) && (
+        <div className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-400">Clients</div>
+      )}
+      {groupFamilies(hits.filter((h) => h.matched.some((m) => m.startsWith("Client #")) || !h.matched.some((m) => m.startsWith("Ticket #")))).map(({ hit, kids }) => (
         <div key={hit.id} data-testid="pick-family">
           <button type="button" onClick={() => onPick(hit, hit.id)} className="block w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">
             <ClientHitRow hit={hit} hideKids={kids.length > 0} />
@@ -79,6 +82,18 @@ export function FamilyPickList({ hits, onPick, title }: { hits: ClientHit[]; onP
           ))}
         </div>
       ))}
+      {hits.some((h) => h.matched.some((m) => m.startsWith("Ticket #")) && !h.matched.some((m) => m.startsWith("Client #"))) && (
+        <>
+          <div className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-400">Tickets</div>
+          {groupFamilies(hits.filter((h) => h.matched.some((m) => m.startsWith("Ticket #")) && !h.matched.some((m) => m.startsWith("Client #")))).map(({ hit, kids }) => (
+            <div key={`ticket-${hit.id}`} data-testid="pick-ticket">
+              <button type="button" onClick={() => onPick(hit, hit.id)} className="block w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">
+                <ClientHitRow hit={hit} hideKids={kids.length > 0} />
+              </button>
+            </div>
+          ))}
+        </>
+      )}
     </>
   );
 }

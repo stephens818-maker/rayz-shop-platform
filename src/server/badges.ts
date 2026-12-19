@@ -171,12 +171,15 @@ export async function badgeFacts(ids: readonly string[], now: Date, t: BadgeSett
     ),
     rowsOf<{ customer_id: string; d: string; staff_id: string }>(
       tx.execute(sql`select a.customer_id, to_char((a.starts_at at time zone ${TZ})::date, 'YYYY-MM-DD') d, (array_agg(a.staff_id order by a.starts_at desc))[1] staff_id
-        from appointments a where a.status = 'completed' and a.customer_id = any(${these}) group by 1, 2 order by 1, 2`),
+        from appointments a where a.status = 'completed' and a.customer_id = any(${these})
+          and not exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = a.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = a.id)))
+        group by 1, 2 order by 1, 2`),
     ),
     rowsOf<{ customer_id: string; next_day: string | null; appts: number; no_shows: number; late: number; bookings: number; online: number }>(
       tx.execute(sql`select a.customer_id,
           min(to_char((a.starts_at at time zone ${TZ})::date, 'YYYY-MM-DD')) filter (where a.status in ${UPCOMING} and a.starts_at >= ${nowIso}) next_day,
-          (count(*) filter (where a.status in ('completed', 'no_show') and a.starts_at >= ${yearAgo} and a.starts_at < ${nowIso}))::int appts,
+          (count(*) filter (where a.status in ('completed', 'no_show') and a.starts_at >= ${yearAgo} and a.starts_at < ${nowIso}
+            and not (a.status = 'completed' and exists (select 1 from sales s where s.status = 'refunded' and (s.appointment_id = a.id or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = a.id))))))::int appts,
           (count(*) filter (where a.status = 'no_show' and a.starts_at >= ${yearAgo}))::int no_shows,
           (count(*) filter (where a.status = 'cancelled' and a.cancelled_at is not null and a.starts_at >= ${yearAgo}
             and a.cancelled_at > a.starts_at - make_interval(hours => ${t.lateCancelHours}::int)))::int late,

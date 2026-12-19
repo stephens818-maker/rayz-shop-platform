@@ -89,7 +89,7 @@ export const PROBE_RULES: Record<ProbeKind, ProbeRule> = {
   squire_id: { reach: "exact", rank: 90 },
   ticket: { reach: "ops", rank: 90 },
   appointment: { reach: "ops", rank: 90 },
-  client_number: { reach: "scoped", rank: 90 },
+  client_number: { reach: "scoped", rank: 96 },
   name: { reach: "scoped", rank: 70 },
   address: { reach: "scoped", rank: 60 },
   birthday: { reach: "scoped", rank: 50 },

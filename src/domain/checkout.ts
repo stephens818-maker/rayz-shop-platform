@@ -232,6 +232,11 @@ export function feeLabel(cfg: FeeShape & { name?: string | null }): string {
   return `${name} (${describeFee(cfg)})`;
 }
 
+/** Checkout summary label. Tax stays on its own lines; this row is only the card fee. */
+export function checkoutFeeLabel(cfg: FeeShape): string {
+  return `Card fee (${describeFee(cfg)})`;
+}
+
 export const DEFAULT_FEE_NOTICE = "A {fee} credit card fee applies to credit card payments only. It does not exceed our cost of acceptance. No fee on debit, prepaid, gift card, or cash.";
 
 /** The notice shown at checkout and printed on receipts: the brand's own wording, or the built-in one. */

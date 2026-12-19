@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { entityPaymentAccounts, ownerEntities, shopPaymentAccounts, shops, staff } from "@/db/schema";
 import { AccountState, PAYMENTS_STEP_TITLE, paymentsStep, receiptBranding, shownAccountState } from "@/domain/connect";
 import { REQUIRED_FOR_LIVE, SUPPORTED_TIMEZONE, US_TIMEZONES, goLiveBlockers, slugProblem } from "@/domain/location-lifecycle";
+import { taxRatesConfirmed } from "@/domain/tax-confirmed";
 import { connectMode, feeSchedule } from "./payments/connect";
 
 export type SetupStepKey = "details" | "profile" | "timezone" | "slug" | "owner" | "hours" | "taxes" | "menu" | "team" | "payments" | "booking" | "line" | "readers" | "login" | "retail";
@@ -133,8 +134,8 @@ function buildSetup(shop: ShopRow, counts: SetupCounts, owner: OwnerRow | null, 
     {
       key: "taxes",
       title: "Sales tax",
-      done: shop.taxRatesVerified,
-      detail: shop.taxRatesVerified
+      done: taxRatesConfirmed(shop),
+      detail: taxRatesConfirmed(shop)
         ? `Services ${+(Number(shop.serviceTaxRate) * 100).toFixed(3)}%, products ${+(Number(shop.productTaxRate) * 100).toFixed(3)}%`
         : "Enter and confirm this location's tax rates.",
       href: settings,

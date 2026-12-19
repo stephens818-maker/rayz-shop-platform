@@ -12,8 +12,9 @@ describe("calendar and panel status", () => {
     expect(shownBookingStatus("completed", true)).toBe("completed");
     expect(shownBookingStatus("booked", false)).toBe("booked");
     const calendar = readFileSync("src/app/admin/calendar/day-calendar.tsx", "utf8");
-    expect(calendar).toContain("shownBookingStatus(a.status, !!a.times?.finished)");
-    expect(calendar).toContain("shownBookingStatus(s, !!appt.times?.finished)");
+    expect(calendar).toContain("shownBookingStatus(a.status, !!a.times?.finished, a.saleStatus)");
+    expect(calendar).toContain("shownBookingStatus(s, !!appt.times?.finished, appt.saleStatus)");
+    expect(shownBookingStatus("completed", true, "refunded")).toBe("refunded");
     expect(calendar).toContain("<StatusBadge status={shown} />");
     expect(clearVisitOffered("checked_in", false, true)).toBe(true);
     expect(clearVisitOffered("in_service", false, true)).toBe(true);

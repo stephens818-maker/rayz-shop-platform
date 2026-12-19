@@ -172,7 +172,7 @@ describe("step-up before reveal, export and refund", () => {
     await signInAs(ids.owner);
     await staleStepUp();
     const before = await m.db.db.select().from(S().refunds).where(eq(S().refunds.saleId, sale.id));
-    expect(await refundAction({ saleId: sale.id, items: [], tipCents: 0, refundCardFee: false, reason: "Test", restock: false })).toMatchObject({ ok: false, stepUp: "refund" });
+    expect(await refundAction({ saleId: sale.id, items: [], tipCents: 0, refundCardFee: false, reason: "Test", restock: false })).toMatchObject({ ok: false, error: "A manager's PIN is needed for refunds" });
     expect(await m.db.db.select().from(S().refunds).where(eq(S().refunds.saleId, sale.id))).toHaveLength(before.length);
   });
 

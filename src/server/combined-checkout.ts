@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { clientName, maskLastName } from "@/domain/client-privacy";
 import { db, type DBorTx, type Tx } from "@/db";
-import { appointments, bookingGroups, checkoutHandoffs, customers, payments, saleAppointments, saleItems, sales, staff, type Sale } from "@/db/schema";
+import { appointmentTimes, appointments, bookingGroups, checkoutHandoffs, customers, payments, saleAppointments, saleItems, sales, staff, type Sale } from "@/db/schema";
 import { mergeProblem, readiness } from "@/domain/combined-checkout";
 import { todayLocal } from "@/lib/time";
 import { Actor, audit } from "./audit";
@@ -9,7 +9,7 @@ import { ACTIVE_STATUSES } from "./booking";
 import { openSaleForAppointment } from "./checkout";
 import { AppError, notFound } from "./errors";
 import { familyTicketFor, lockOpenSale, members, putOnTicket, ticketAppointmentIds, type FamilyTicketMember } from "./family-ticket";
-import { finishIfRunning } from "./service-times";
+import { finishIfRunning, startService } from "./service-times";
 
 const isActive = (s: string) => (ACTIVE_STATUSES as readonly string[]).includes(s);
 
@@ -84,7 +84,13 @@ export async function sendToCheckout(appointmentId: string, actor: Actor, now = 
     await markReady(tx, [appt.id], actor, now);
     await audit(actor, "appointment.send_to_checkout", "appointment", appt.id, { saleId, groupId: group?.id ?? null, joined }, appt.shopId, tx);
     const [sale] = await tx.select().from(sales).where(eq(sales.id, saleId));
-    return { saleId, joined, ...(await readinessOf(tx, sale)) };
+    const ready = { saleId, joined, ...(await readinessOf(tx, sale)) };
+    return ready;
+  }).then(async (ready) => {
+    // Charge refuses a visit that hasn't started. Sending to checkout starts it, so the barber doesn't have to tap Start first.
+    const [times] = await db.select({ startedAt: appointmentTimes.startedAt }).from(appointmentTimes).where(eq(appointmentTimes.appointmentId, appointmentId));
+    if (!times?.startedAt) await startService(appointmentId, actor, now);
+    return ready;
   });
 }
 

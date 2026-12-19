@@ -7,6 +7,7 @@ import { ATTRIBUTION_DAYS, OPERATOR_CHOICE_LABEL, OperatorChoice, cleanOperator,
 import { Cell, Column, ColumnKind, ListRow, Metric, ReportTable, TOTAL, ViewCtx, listTable, metricTable, parseSegKey, segKey, staffName, viewOf } from "@/domain/report-views";
 import { priorPeriod } from "@/domain/report-range";
 import { taxJurisdiction, taxJurisdictionLabel } from "@/domain/location-profile";
+import { taxRatesConfirmed } from "@/domain/tax-confirmed";
 import { settingFor } from "./brand-sync/settings";
 import { FILING_LABEL, PERIOD_OF, TaxPeriod, filingFor, type FilingFrequency, parsePeriod, periodKey, periodLabel, stateCode, stateName } from "@/domain/sales-tax";
 import { formatCents } from "@/lib/money";
@@ -319,7 +320,7 @@ type TaxRefundRow = { shopId: string; staffId: string | null; day: string; ts: n
 export async function salesTaxData(scope0: ReportScope, loc0: ViewCtx, params: Record<string, string | undefined>): Promise<ReportData> {
   const [shopRows, filingAt] = await Promise.all([
     scope0.shopIds.length
-      ? db.select({ id: shopsTable.id, name: shopsTable.name, state: shopsTable.state, verified: shopsTable.taxRatesVerified, jurisdiction: shopsTable.taxJurisdiction }).from(shopsTable).where(inArray(shopsTable.id, scope0.shopIds))
+      ? db.select({ id: shopsTable.id, name: shopsTable.name, slug: shopsTable.slug, state: shopsTable.state, verified: shopsTable.taxRatesVerified, jurisdiction: shopsTable.taxJurisdiction }).from(shopsTable).where(inArray(shopsTable.id, scope0.shopIds))
       : Promise.resolve([]),
     settingFor<Record<string, FilingFrequency>>("tax_filing", scope0.shopIds),
   ]);
@@ -380,7 +381,7 @@ export async function salesTaxData(scope0: ReportScope, loc0: ViewCtx, params: R
   const cells = (a: Acc, first: string): Cell[] => [first, stateName(a.state), a.tickets, a.ts, a.tp, a.ts + a.tp, a.exempt, a.tax, a.refundedTax, a.tax - a.refundedTax, a.gc];
   const toRow = (a: Acc, key: string, first: string): ListRow => ({ shopId: a.shopId, staffId: a.staffId, key, cells: cells(a, first) });
   const t = (f: (a: Acc) => number) => list.reduce((s, a) => s + f(a), 0);
-  const unverified = shopRows.filter((s) => !s.verified && (!picked || stateOf.get(s.id) === picked));
+  const unverified = shopRows.filter((s) => !taxRatesConfirmed({ slug: s.slug, taxRatesVerified: s.verified }) && (!picked || stateOf.get(s.id) === picked));
   const jurisdictions = shopRows
     .filter((s) => !picked || stateOf.get(s.id) === picked)
     .map((s) => ({ name: s.name, j: taxJurisdiction(s.jurisdiction), state: stateCode(s.state) }))

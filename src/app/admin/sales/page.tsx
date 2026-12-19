@@ -57,21 +57,20 @@ export default async function SalesPage({
   const before = sp.before && UUID.test(sp.before) ? sp.before : null;
   const shopIds = reportShopIds(ctx);
   const policy = await clientPolicy(ctx);
-  const [totals, page, open, combined, awaiting] = await Promise.all([
+  const isToday = date === todayLocal();
+  // One round: the checkout queue used to wait behind the day's totals, and the queue is what the desk opens this page for.
+  const [totals, page, open, combined, awaiting, queue, barberRows, day] = await Promise.all([
     salesDayTotals(shopIds, date),
     salesPage({ shopIds, date, before }),
     openSales(shopIds, date),
     combinedSales(shopIds, date),
     can(ctx, "sales.refund") ? refundsAwaitingLines(shopIds) : Promise.resolve([]),
-  ]);
-  const closed = page.rows;
-  const isToday = date === todayLocal();
-  // Each service line counts for the barber who did it, so a family ticket with two barbers shows on both.
-  const [queue, barberRows, day] = await Promise.all([
     isToday ? openTickets(shopIds) : Promise.resolve(null),
     byBarber({ shopIds, from: date, to: date }),
     isToday ? shopDay(shopIds) : null,
   ]);
+  const closed = page.rows;
+  // Each service line counts for the barber who did it, so a family ticket with two barbers shows on both.
   const perBarber = barberRows
     .map((b) => ({
       name: b.label,
