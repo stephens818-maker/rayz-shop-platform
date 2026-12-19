@@ -73,7 +73,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
   const pricing = (sale.pricing ?? {}) as { disclosures?: string[]; discounts?: { label: string; cents: number }[]; taxRates?: { serviceRate: number; productRate: number }; cardFee?: { rate: number } };
   const worksTickets = can(ctx, "sales.view") || can(ctx, "checkout.any");
   const manager = can(ctx, "sales.refund") || can(ctx, "sales.void") || worksTickets;
-  const refundPin = needsManager(ctx, "sales.refund");
+  const refundPin = true;
   const voidPin = needsManager(ctx, "sales.void");
   const refundLimit = refundPin ? 0 : ownLimit(ctx, sale.shopId, "sales.refund");
   const voidLimit = voidPin ? 0 : ownLimit(ctx, sale.shopId, "sales.void");
@@ -83,7 +83,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
   const mayReassign = !sale.isImported && ["paid", "partially_refunded", "refunded"].includes(sale.status) && (can(ctx, "sales.reassign") || worksTickets);
   const [refundable, refundApprovers, voidApprovers, reassignApprovers, shopBarbers, moves, mergedInto] = await Promise.all([
     reversible ? refundableState(id) : null,
-    reversible && refundLimit !== null ? approvers(sale.shopId, "sales.refund", ctx.staff.id) : [],
+    reversible ? approvers(sale.shopId, "sales.refund", ctx.staff.id, true) : [],
     reversible && sale.status === "paid" && voidLimit !== null ? approvers(sale.shopId, "sales.void", ctx.staff.id) : [],
     mayReassign && reassignPin ? approvers(sale.shopId, "sales.reassign", ctx.staff.id) : [],
     mayReassign
@@ -129,7 +129,7 @@ export default async function SalePage({ params, searchParams }: { params: Promi
           <Notice>This ticket is voided. Nothing was collected.</Notice>
         </div>
       )}
-      {sp.done && sale.status !== "voided" && (
+      {sp.done && sale.status !== "voided" && sale.status !== "refunded" && (
         <div className="no-print mb-4 space-y-2">
           <Notice tone="green">
             Paid {formatCents(sale.totalCents)}

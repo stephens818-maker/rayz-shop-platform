@@ -41,7 +41,7 @@ export function ownLimit(ctx: Ctx, shopId: string, perm: ApprovalPermission): nu
 }
 
 /** People who can approve here: active, with a time clock PIN and the permission at this shop, with their limit. */
-export async function approvers(shopId: string, perm: ApprovalPermission, exceptStaffId?: string | null): Promise<Approver[]> {
+export async function approvers(shopId: string, perm: ApprovalPermission, exceptStaffId?: string | null, includeSelf = false): Promise<Approver[]> {
   const ids = await staffWithAccessTo([shopId]);
   if (!ids.length) return [];
   const rows = await db
@@ -52,7 +52,7 @@ export async function approvers(shopId: string, perm: ApprovalPermission, except
   const key = LIMIT_OF[perm];
   const ok = await Promise.all(
     rows.map(async (r): Promise<Approver | null> => {
-      if (r.id === exceptStaffId) return null;
+      if (!includeSelf && r.id === exceptStaffId) return null;
       const a = await loadStaffAccess(r.id);
       const here = a?.byShop.get(shopId);
       if (!a || !(a.isOwner || here?.permissions.has(perm))) return null;
@@ -67,12 +67,12 @@ export async function approvers(shopId: string, perm: ApprovalPermission, except
  * theirs, or the approving manager's when a PIN was given. A PIN that's given is always checked,
  * and wrong ones count toward the manager's time clock lockout, like every other PIN.
  */
-export async function approvedFor(ctx: Ctx, shopId: string, perm: ApprovalPermission, approval: Approval | null | undefined, now = new Date()): Promise<{ actor: Actor; limitCents: number | null }> {
-  const needed = needsManager(ctx, perm);
+export async function approvedFor(ctx: Ctx, shopId: string, perm: ApprovalPermission, approval: Approval | null | undefined, now = new Date(), pinEveryTime = false): Promise<{ actor: Actor; limitCents: number | null }> {
+  const needed = pinEveryTime || needsManager(ctx, perm);
   const given = !!approval?.staffId && !!approval.pin;
   if (!needed && !given) return { actor: ctx.actor, limitCents: ownLimit(ctx, shopId, perm) };
   if (!given) throw new AppError("forbidden", `A manager's PIN is needed for ${APPROVAL_LABEL[perm]}`, { approval: perm });
-  const list = await approvers(shopId, perm, ctx.staff.id);
+  const list = await approvers(shopId, perm, ctx.staff.id, pinEveryTime);
   const who = list.find((p) => p.id === approval!.staffId);
   if (!who) throw forbidden(`Pick a manager who can approve ${APPROVAL_LABEL[perm]} at this shop`);
   await checkPin(who.id, approval!.pin, now);

@@ -39,7 +39,10 @@ export function StepUpHost({ factor }: { factor: "code" | "password" }) {
     return () => window.removeEventListener(EVENT, on);
   }, []);
   useEffect(() => {
-    if (ask) input.current?.focus();
+    if (!ask) return;
+    input.current?.focus();
+    const id = window.setTimeout(() => input.current?.focus(), 0);
+    return () => window.clearTimeout(id);
   }, [ask]);
   if (!ask) return null;
   const close = (ok: boolean) => {
@@ -47,7 +50,7 @@ export function StepUpHost({ factor }: { factor: "code" | "password" }) {
     setAsk(null);
   };
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && !pending && close(false)}>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-zinc-950/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && !pending && close(false)}>
       <form
         role="dialog"
         aria-modal="true"

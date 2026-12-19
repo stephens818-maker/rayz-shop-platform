@@ -46,6 +46,7 @@ import {
 } from "@/domain/today";
 import { formatCents } from "@/lib/money";
 import { LocalDate, addDays, endOfLocalDay, formatDate, formatTime, localDateOf, startOfLocalDay, todayLocal, weekdayOf, zonedWallTime } from "@/lib/time";
+import { taxRatesConfirmed } from "@/domain/tax-confirmed";
 import { type StaffContext, reasonViewer, reportShopIds } from "./auth/staff";
 import { ACTIVE_STATUSES } from "./booking";
 import { flaggedCount } from "./call-ins";
@@ -771,7 +772,7 @@ async function lookupAlerts(c: Ctx): Promise<Alert[]> {
 async function setupAlerts(c: Ctx): Promise<Alert[]> {
   const out: Alert[] = [];
   if (c.has("settings.taxes")) {
-    const unverified = c.shops.filter((s) => !s.taxRatesVerified);
+    const unverified = c.shops.filter((s) => !taxRatesConfirmed(s));
     if (unverified.length)
       out.push({
         key: `tax_unverified:all:${c.today}:${unverified.length}`,

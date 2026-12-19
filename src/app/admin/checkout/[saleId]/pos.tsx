@@ -49,10 +49,11 @@ import {
   TaxCategory,
   TaxRates,
   computeCheckout,
-  feeLabel,
+  checkoutFeeLabel,
   manualDiscountProblem,
   tipSuggestions,
 } from "@/domain/checkout";
+import { addServiceOnce } from "@/domain/checkout-lines";
 import { CouponRule, couponDiscount, stackProblem } from "@/domain/coupons";
 import { type MemberCoverage, membershipDiscounts } from "@/domain/memberships";
 import {
@@ -199,7 +200,7 @@ export function Pos(props: {
     times: TimesView | null;
   } | null;
   shop: { id: string; name: string; taxVerified: boolean; state: string; city: string; taxDisplay: TaxDisplay };
-  config: { taxRates: TaxRates; cardFee: CardFeeConfig; tipPresets: number[]; loyalty?: LoyaltyBasis; walletFee?: boolean };
+  config: { taxRates: TaxRates; cardFee: CardFeeConfig; tipPresets: number[]; loyalty?: LoyaltyBasis; walletFee?: boolean; cardFeeTaxable?: boolean };
   feeNotice: string | null;
   /** The tip the client chose while booking; filled in until someone changes it. */
   bookingTipCents?: number;
@@ -363,6 +364,8 @@ export function Pos(props: {
     props.payments.readers[0]?.id ?? null,
   );
   const [card, setCard] = useState<Card4 | null>(null);
+  const addPick = useRef<string | null>(null);
+  const [customError, setCustomError] = useState<string | null>(null);
   const [waive, setWaive] = useState({ on: false, reason: "" });
   const [discountApproval, setDiscountApproval] = useState<ApprovalValue>({ staffId: "", pin: "" });
   const [cashTendered, setCashTendered] = useState<number | null>(null);
@@ -512,6 +515,7 @@ export function Pos(props: {
       taxRates: props.config.taxRates,
       tipCents,
       cardFee: props.config.cardFee,
+      cardFeeTaxable: props.config.cardFeeTaxable ?? false,
       loyalty: props.config.loyalty,
       tender: {
         method,
@@ -527,9 +531,17 @@ export function Pos(props: {
   const split = splitPay && base.primaryBaseCents > 0;
   const method: "cash" | "card" | "none" =
     base.primaryBaseCents === 0 || split ? "none" : (tender ?? "none");
+  // Card tender shows the credit fee before Charge, so the Total matches what a credit card is charged.
+  // A debit, prepaid, or wallet card that has been read drops the fee.
+  const cardFunding: CardFunding | null =
+    method !== "card"
+      ? null
+      : card?.funding === "debit" || card?.funding === "prepaid"
+        ? card.funding
+        : "credit";
   const single = preview(
     method,
-    method === "card" ? (card?.funding ?? null) : null,
+    cardFunding,
     method === "card" ? (card?.wallet ?? null) : null,
   );
   const creditPreview = preview("card", "credit");
@@ -1428,21 +1440,24 @@ export function Pos(props: {
                 <Select
                   value=""
                   onChange={(e) => {
-                    const s = props.services.find(
-                      (x) => x.id === e.target.value,
-                    );
-                    if (s)
-                      setLines((ls) => [
-                        ...ls,
-                        {
-                          key: key(),
-                          kind: s.kind,
-                          refId: s.id,
-                          name: s.name,
-                          unitPriceCents: s.priceCents,
-                          qty: 1,
-                        },
-                      ]);
+                    const id = e.target.value;
+                    const s = props.services.find((x) => x.id === id);
+                    if (!s) return;
+                    const line = {
+                      key: key(),
+                      kind: s.kind,
+                      refId: s.id,
+                      name: s.name,
+                      unitPriceCents: s.priceCents,
+                      qty: 1,
+                    };
+                    const next = addServiceOnce(lines, line, { id: addPick.current ?? "", armed: addPick.current === id }, id);
+                    if (next.lines.length === lines.length) return;
+                    addPick.current = id;
+                    queueMicrotask(() => {
+                      addPick.current = null;
+                    });
+                    setLines(next.lines);
                   }}
                 >
                   <option value="">Choose…</option>
@@ -1563,9 +1578,11 @@ export function Pos(props: {
                       onClick={() => {
                         const c = toCents(customCharge.amount);
                         const name = customCharge.name.trim();
-                        if (!name) return setError("Say what the custom charge is for");
-                        if (c < 1 || c > 100_000)
-                          return setError("Custom charges are from $0.01 to $1,000");
+                        if (!name) return setCustomError("Say what the custom charge is for");
+                        if (!customCharge.amount.trim()) return setCustomError("Enter an amount. $0 is allowed.");
+                        if (c < 0 || c > 100_000)
+                          return setCustomError("Custom charges are from $0 to $1,000");
+                        setCustomError(null);
                         setLines((ls) => [
                           ...ls,
                           { key: key(), kind: "service", refId: null, name, unitPriceCents: c, qty: 1, custom: true },
@@ -1576,7 +1593,8 @@ export function Pos(props: {
                       Add
                     </Button>
                   </div>
-                  <p className="mt-1 text-xs text-zinc-500">A service for this ticket&apos;s barber, taxed as a service.</p>
+                  {customError && <p className="mt-1 text-xs text-red-700" role="alert">{customError}</p>}
+                  <p className="mt-1 text-xs text-zinc-500">A service for this ticket&apos;s barber, taxed as a service. $0 is allowed.</p>
                 </div>
               )}
             </div>
@@ -2606,7 +2624,7 @@ export function Pos(props: {
               <Row k="Tip" v={$(totals.tipCents)} />
               {totals.cardFeeCents > 0 && (
                 <Row
-                  k={feeLabel(props.config.cardFee)}
+                  k={checkoutFeeLabel(props.config.cardFee)}
                   v={$(totals.cardFeeCents)}
                   className="text-amber-700"
                 />

@@ -808,7 +808,7 @@ async function kpisBy(s: ReportScope, o?: Grain): Promise<Map<string, Kpis>> {
           retainedClients: ret.retained,
           priorClients: ret.prior,
           priorWindow: { from: addDays(s.from, -len), to: addDays(s.from, -1) },
-          appointments: mine.reduce((a, x) => a + x.n, 0),
+          appointments: mine.filter((x) => x.status !== "cancelled" && x.status !== "no_show").reduce((a, x) => a + x.n, 0),
           walkIns: mine.reduce((a, x) => a + x.walk_ins, 0),
           noShows: status("no_show"),
           cancellations: status("cancelled"),

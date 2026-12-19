@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { CelebrationBanner } from "@/components/celebration";
 import { feeDisclosure } from "@/domain/checkout";
 import { taxDisplayOf } from "@/domain/receipt-tax";
+import { taxRatesConfirmed } from "@/domain/tax-confirmed";
 import { can, guardPage, limitsAt } from "@/server/auth/staff";
 import { approvers, discountApprovers, needsManager } from "@/server/manager-approval";
 import { shownBadges } from "@/server/badges";
@@ -189,13 +190,14 @@ export default async function CheckoutPage({
         shop={{
           id: c.shop.id,
           name: c.shop.name,
-          taxVerified: c.shop.taxRatesVerified,
+          taxVerified: taxRatesConfirmed(c.shop),
           state: c.shop.state,
           city: c.shop.city,
           taxDisplay: taxDisplayOf(c.shop.receipt),
         }}
         config={{
           ...c.config,
+          cardFeeTaxable: c.feePolicy.policy.cardFeeTaxable,
           walletFee: flags.walletFee(),
           tipPresets:
             handoff.tips.type === "percent"

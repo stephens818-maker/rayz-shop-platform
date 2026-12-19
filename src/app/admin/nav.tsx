@@ -77,13 +77,12 @@ export function AdminNav({ sections }: { sections: { title: string; items: NavIt
 }
 
 export function ShopSwitcher({ shops, current, brandWide, combined }: { shops: { id: string; name: string }[]; current: string | null; brandWide: boolean; combined: boolean }) {
-  const [pending, start] = useTransition();
+  const [, start] = useTransition();
   if (shops.length <= 1) return <div className="text-sm font-medium text-white">{shops[0]?.name ?? "No shop"}</div>;
   return (
     <select
       aria-label="Shop"
       value={current ?? "all"}
-      disabled={pending}
       onChange={(e) => start(() => switchShop(e.target.value))}
       className="w-full rounded-md border-0 bg-white/10 py-1.5 pl-2 pr-7 text-sm font-medium text-white ring-1 ring-white/15 focus:ring-2 focus:ring-brand-600 [&>option]:text-zinc-900"
     >

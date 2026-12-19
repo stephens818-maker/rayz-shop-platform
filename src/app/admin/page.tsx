@@ -8,6 +8,7 @@ import {
   appointmentItems,
   appointments,
   customers,
+  sales,
   shops,
   staff,
   waitlistEntries,
@@ -164,6 +165,7 @@ export default async function Dashboard({
     summary,
     prior,
     statusCounts,
+    refundedDone,
     upcoming,
     waitlist,
     shopRows,
@@ -175,6 +177,24 @@ export default async function Dashboard({
       salesSummary(scope),
       salesSummary(lastWeek),
       countsWhere(apptWhere),
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(appointments)
+        .where(
+          and(
+            isToday
+              ? apptWhere
+              : and(
+                  inArray(appointments.shopId, shopIds),
+                  lt(appointments.startsAt, endOfLocalDay(range.to)),
+                  gt(appointments.endsAt, startOfLocalDay(range.from)),
+                  staffId ? eq(appointments.staffId, staffId) : undefined,
+                  bookedForReal,
+                ),
+            eq(appointments.status, "completed"),
+            sql`exists (select 1 from ${sales} s where s.status = 'refunded' and (s.appointment_id = ${appointments.id} or exists (select 1 from sale_appointments sa where sa.sale_id = s.id and sa.appointment_id = ${appointments.id})))`,
+          ),
+        ),
       db
         .select({
           id: appointments.id,
@@ -476,7 +496,7 @@ export default async function Dashboard({
             "in_service",
             "completed",
           ])}
-          hint={`${booked(["completed"])} done · ${booked(["no_show"])} no-show`}
+          hint={`${Math.max(0, booked(["completed"]) - (refundedDone[0]?.n ?? 0))} done · ${booked(["no_show"])} no-show`}
         />
         <Stat
           label={ownBook ? "Waiting for me" : "Waiting now"}

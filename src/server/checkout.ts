@@ -666,8 +666,8 @@ export async function priceCart(
       const cents = l.unitPriceCents ?? 0;
       if (l.kind !== "service") throw new AppError("bad_request", "A custom charge is a service line");
       if (!label) throw new AppError("bad_request", "Say what the custom charge is for");
-      if (!Number.isInteger(cents) || cents < 1 || cents > CUSTOM_CHARGE_MAX_CENTS)
-        throw new AppError("bad_request", `Custom charges are from $0.01 to ${formatCents(CUSTOM_CHARGE_MAX_CENTS)}`);
+      if (!Number.isInteger(cents) || cents < 0 || cents > CUSTOM_CHARGE_MAX_CENTS)
+        throw new AppError("bad_request", `Custom charges are from $0.00 to ${formatCents(CUSTOM_CHARGE_MAX_CENTS)}`);
       if (l.priceOverride) throw new AppError("bad_request", "A custom charge is priced as it's rung up");
       meta.push({ catalogPriceCents: null, overrideReason: null, appointmentId: l.appointmentId ?? ctx.sale.appointmentId, custom: true });
       return { key: String(i), kind: "service", name: label, unitPriceCents: cents, qty: l.qty, refId: null, staffId: lineStaff(l), taxCategory: "service" };

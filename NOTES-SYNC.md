@@ -912,6 +912,22 @@ Compared screen by screen on 2026-10-28 with Charles's read-only notes on Squire
 
 ## Log
 
+### 2026-12-19: Coralville Dec 12 mirror bugs, tax and card fee stay separate
+
+No new migration. Next is still `core_0170`. No env change. Menu prices were not changed. Ticket #14870 and #14880–#14905 were not voided, and no demo rows were deleted. No money rows were edited.
+
+Coralville sales tax stays 7%. The placeholder banner and the dashboard "Tax rates not confirmed" flag are off for Coralville only. Other shops still use the saved verified flag. The 3% card fee stays credit-only and paid by the customer. Checkout, receipts, and reports keep tax and the card fee on separate lines. The fee is not added into tax (`cardFeeTaxable` stays off unless a shop turns it on).
+
+Checkout "Add service" adds one line per pick. With Card selected, the summary shows **Card fee (3%)** and a Total that includes it before Charge. Ticket #14905 is $52.10 on that Total, matching the charge. Debit and prepaid still drop the fee after the card is read.
+
+A booking attaches only the add-ons that are selected. Changing the service clears them, and the Book button names how many are on. The booking path never added a default add-on; the Dec 14 unrequested Wax and Shampoo lines were not reproduced in the code. Appointment end is start plus the service and add-on minutes, and a drag cannot shorten it below that.
+
+A full refund shows the visit as Refunded, reverses loyalty, refreshes badges, and drops it from done counts. Refunds ask for the same manager or owner PIN every time, including the person refunding. The confirm dialog sits in front and takes focus. A successful refund reloads the receipt. A paid visit's panel links to the receipt so it can be refunded.
+
+A $0 custom charge is allowed. A blank amount shows an error. Send to checkout starts the visit, so Charge works. Dashboard and barber-report appointment counts leave out cancelled and no-show, and done leaves out a fully refunded visit. Client number 13017 ranks above ticket #13017, and ticket matches sit in a Tickets group. An owner or manager can book earlier today; that back-entry is logged. The shop switcher is usable as soon as the page loads. The Sales page loads the checkout queue in the same round as the day's totals.
+
+Menu, report only: Mullet style is not in the catalog. Neck Trim ($0) is Off at Coralville. Haircut (No Shampoo) is $29, Buzz Cut $24, Beard Trim $18. Per-barber prices are not supported; a shop can override the shop price, and a barber can have their own duration.
+
 ### 2026-12-04: appointment list, cancel reason, checkout open, and the 15-minute drag
 
 No new migration. Next is still `core_0170`. Makenna's Oct 27 punches and Coralville's end-of-night tip payout timing are unchanged. No canary was added. Ticket #14870 was not voided, and no demo rows were deleted. No money rows were edited. Stripe charge logic is unchanged.
