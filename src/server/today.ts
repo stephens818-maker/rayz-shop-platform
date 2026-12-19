@@ -198,7 +198,7 @@ async function chairAlerts(c: Ctx): Promise<Alert[]> {
   const out: Alert[] = [];
   const ds = startOfLocalDay(c.today);
   const de = endOfLocalDay(c.today);
-  const [chairs, consent, waiting, todays] = await Promise.all([
+  const [chairs, consent, waiting, todays, fills] = await Promise.all([
     openChairTime(liveIds, c.now),
     marketingConsent(),
     c.has("walkins.manage")
@@ -226,10 +226,9 @@ async function chairAlerts(c: Ctx): Promise<Alert[]> {
       .leftJoin(customers, eq(customers.id, appointments.customerId))
       .where(and(inArray(appointments.shopId, liveIds), inArray(appointments.status, [...ACTIVE_STATUSES]), gte(appointments.startsAt, ds), lt(appointments.startsAt, de)))
       .orderBy(asc(appointments.startsAt)),
+    c.has("clients.campaigns") ? fillCandidatesFor(liveIds, c.now) : Promise.resolve(null),
   ]);
 
-  const withChairs = live.filter((s) => chairs.some((x) => x.shopId === s.id));
-  const fills = c.has("clients.campaigns") ? await fillCandidatesFor(withChairs.map((s) => s.id), c.now) : null;
   for (const s of live) {
     const here = chairs.filter((x) => x.shopId === s.id);
     if (!here.length) continue;

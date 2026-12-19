@@ -112,13 +112,15 @@ export async function clockFallout(shopIds: readonly string[], now = new Date())
   const today = todayLocal(now);
   const ds = startOfLocalDay(today);
   const de = endOfLocalDay(today);
-  const shopRows = await db.select({ id: shops.id, name: shops.name, timeClock: shops.timeClock }).from(shops).where(inArray(shops.id, [...shopIds]));
-  const appts = await db
-    .select({ id: appointments.id, code: appointments.code, shopId: appointments.shopId, staffId: appointments.staffId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, status: appointments.status, first: customers.firstName })
-    .from(appointments)
-    .leftJoin(customers, eq(customers.id, appointments.customerId))
-    .where(and(inArray(appointments.shopId, [...shopIds]), notInArray(appointments.status, ["cancelled", "no_show"]), gte(appointments.startsAt, ds), lt(appointments.startsAt, de)))
-    .orderBy(asc(appointments.startsAt));
+  const [shopRows, appts] = await Promise.all([
+    db.select({ id: shops.id, name: shops.name, timeClock: shops.timeClock }).from(shops).where(inArray(shops.id, [...shopIds])),
+    db
+      .select({ id: appointments.id, code: appointments.code, shopId: appointments.shopId, staffId: appointments.staffId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, status: appointments.status, first: customers.firstName })
+      .from(appointments)
+      .leftJoin(customers, eq(customers.id, appointments.customerId))
+      .where(and(inArray(appointments.shopId, [...shopIds]), notInArray(appointments.status, ["cancelled", "no_show"]), gte(appointments.startsAt, ds), lt(appointments.startsAt, de)))
+      .orderBy(asc(appointments.startsAt)),
+  ]);
   const staffIds = [...new Set(appts.map((a) => a.staffId))];
   if (!staffIds.length) return [];
   const [labels, users] = await Promise.all([

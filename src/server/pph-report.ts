@@ -35,10 +35,9 @@ import { type LocalDate, addDays, endOfLocalDay, startOfLocalDay } from "@/lib/t
 import { periodsEnding, payPeriodPresets } from "./payroll/periods";
 import type { ReportData, ReportOption } from "./report-data";
 import { PAID, type ReportScope, rows, staffFilter, staffSelection, uuids } from "./report-sql";
-import { payrollSalesBetween } from "./reports";
 import { brandShopIds } from "./rebook-report";
 import { clientVisits, serviceTicketDays } from "./service-tickets";
-import { squireEra } from "./squire-era";
+import { notSquireEra, squireEra } from "./squire-era";
 
 /**
  * Productivity Per Hour (src/domain/pph.ts) from the live data: worked hours from the time clock,
@@ -101,8 +100,50 @@ async function squireDays(s: Sel, from: LocalDate, to: LocalDate) {
     group by 1, 2, 3`);
 }
 
+/**
+ * Service and product sales per person, shop and day, net of refunds and line moves, the same
+ * credits payrollSalesBetween uses. One read covers every day the dashboard sparkline asks for.
+ */
+async function payrollSalesDays(s: Sel, from: LocalDate, to: LocalDate) {
+  if (!s.shopIds.length) return [];
+  return rows<{ staffId: string; shopId: string; date: LocalDate; sn: number; pn: number }>(sql`
+    with v as (
+      select s.business_date::text date, s.staff_id, s.shop_id, sum(s.service_net_cents)::int sn, sum(s.product_net_cents)::int pn
+      from sales s
+      where s.shop_id in ${uuids(s.shopIds)} and s.business_date between ${from} and ${to} and s.status in ${PAID}
+        and ${notSquireEra()} and s.staff_id is not null ${staffFilter(sql`s.staff_id`, s)}
+      group by 1, 2, 3
+    ), rf as (
+      select r.business_date::text date, s.staff_id, r.shop_id, sum(r.service_net_cents)::int sn, sum(r.product_net_cents)::int pn
+      from refunds r join sales s on s.id = r.sale_id
+      where r.shop_id in ${uuids(s.shopIds)} and r.business_date between ${from} and ${to} and r.kind = 'refund'
+        and ${notSquireEra()} and s.staff_id is not null ${staffFilter(sql`s.staff_id`, s)}
+      group by 1, 2, 3
+    ), lm as (
+      select lm.business_date::text date, lm.staff_id, lm.shop_id,
+        coalesce(sum(lm.net_cents) filter (where lm.source = 'sale'), 0)::int sn,
+        coalesce(sum(lm.net_cents) filter (where lm.source = 'refund'), 0)::int rsn
+      from sale_line_moves lm join sales s on s.id = lm.sale_id
+      where lm.shop_id in ${uuids(s.shopIds)} and lm.business_date between ${from} and ${to}
+        and ((lm.source = 'sale' and s.status in ${PAID}) or (lm.source = 'refund' and lm.refund_kind = 'refund'))
+        ${staffFilter(sql`lm.staff_id`, s)} and ${notSquireEra()}
+      group by 1, 2, 3
+    ), k as (
+      select date, staff_id, shop_id from v
+      union select date, staff_id, shop_id from rf
+      union select date, staff_id, shop_id from lm
+    )
+    select k.staff_id "staffId", k.shop_id "shopId", k.date,
+      (coalesce(v.sn, 0) + coalesce(lm.sn, 0) - coalesce(rf.sn, 0) - coalesce(lm.rsn, 0))::int sn,
+      (coalesce(v.pn, 0) - coalesce(rf.pn, 0))::int pn
+    from k
+    left join v on v.date = k.date and v.staff_id = k.staff_id and v.shop_id = k.shop_id
+    left join rf on rf.date = k.date and rf.staff_id = k.staff_id and rf.shop_id = k.shop_id
+    left join lm on lm.date = k.date and lm.staff_id = k.staff_id and lm.shop_id = k.shop_id`);
+}
+
 /** Sales per person and shop over [from, to]: payroll's, plus the Squire-era tickets of those days. */
-async function salesBetween(s: Sel, from: LocalDate, to: LocalDate, squire: Awaited<ReturnType<typeof squireDays>>) {
+function salesBetween(days: Awaited<ReturnType<typeof payrollSalesDays>>, from: LocalDate, to: LocalDate, squire: Awaited<ReturnType<typeof squireDays>>) {
   const out = new Map<string, { service: number; product: number }>();
   const add = (staffId: string, shopId: string, service: number, product: number) => {
     const v = out.get(k2(staffId, shopId)) ?? { service: 0, product: 0 };
@@ -110,7 +151,7 @@ async function salesBetween(s: Sel, from: LocalDate, to: LocalDate, squire: Awai
     v.product += product;
     out.set(k2(staffId, shopId), v);
   };
-  if (s.shopIds.length) for (const r of await payrollSalesBetween(s, from, to)) add(r.staffId, r.shopId, r.serviceSalesCents, r.productSalesCents);
+  for (const r of days) if (r.date >= from && r.date <= to) add(r.staffId, r.shopId, r.sn, r.pn);
   for (const r of squire) if (r.date >= from && r.date <= to) add(r.staffId, r.shopId, r.sn, r.pn);
   return out;
 }
@@ -140,8 +181,8 @@ function rowsOf(days: Awaited<ReturnType<typeof workedDays>>, tickets: Tickets, 
 
 /** Each person's hours, sales and service tickets at each shop over [from, to]. */
 export async function pphRows(s: Sel, from: LocalDate, to: LocalDate): Promise<PphRow[]> {
-  const [days, squire, tickets, visits] = await Promise.all([workedDays(s, from, to), squireDays(s, from, to), serviceTicketDays(s, from, to), clientVisits(s, from, to)]);
-  return rowsOf(days, tickets, visits, await salesBetween(s, from, to, squire), from, to);
+  const [days, squire, tickets, visits, sales] = await Promise.all([workedDays(s, from, to), squireDays(s, from, to), serviceTicketDays(s, from, to), clientVisits(s, from, to), payrollSalesDays(s, from, to)]);
+  return rowsOf(days, tickets, visits, salesBetween(sales, from, to, squire), from, to);
 }
 
 /**
@@ -152,9 +193,8 @@ export async function pphRowsFor(s: Sel, ranges: readonly { start: LocalDate; en
   if (!ranges.length) return [];
   const from = ranges.reduce((a, r) => (r.start < a ? r.start : a), ranges[0].start);
   const to = ranges.reduce((a, r) => (r.end > a ? r.end : a), ranges[0].end);
-  const [days, squire, tickets, visits] = await Promise.all([workedDays(s, from, to, open), squireDays(s, from, to), serviceTicketDays(s, from, to), clientVisits(s, from, to)]);
-  const sales = await Promise.all(ranges.map((r) => salesBetween(s, r.start, r.end, squire)));
-  return ranges.map((r, i) => rowsOf(days, tickets, visits, sales[i], r.start, r.end));
+  const [days, squire, tickets, visits, sales] = await Promise.all([workedDays(s, from, to, open), squireDays(s, from, to), serviceTicketDays(s, from, to), clientVisits(s, from, to), payrollSalesDays(s, from, to)]);
+  return ranges.map((r) => rowsOf(days, tickets, visits, salesBetween(sales, r.start, r.end, squire), r.start, r.end));
 }
 
 /** The same, for each period of a trend, from one read of the hours and tickets. */

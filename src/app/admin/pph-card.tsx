@@ -32,6 +32,7 @@ export async function DashboardPph({
   shopIds,
   range = null,
   query = "",
+  ready,
 }: {
   ctx: StaffContext;
   rankBy: CardPeriod;
@@ -44,18 +45,22 @@ export async function DashboardPph({
   range?: { from: LocalDate; to: LocalDate; label: string } | null;
   /** The dashboard's shops and dates, kept by the leaderboard links. */
   query?: string;
+  /** Started with the rest of the dashboard, so the card does not wait for those queries to finish first. */
+  ready?: Promise<PphDashboard | null>;
 }) {
   const ids = shopIds ?? reportShopIds(ctx);
-  const d = await pphDashboard({
-    access: ctx.access,
-    shops: ids.map((id) => ({ id, name: ctx.shops.find((s) => s.id === id)?.name ?? "" })),
-    brand: ctx.brandWide && ctx.currentShopId === null,
-    today,
-    now,
-    rankBy,
-    perClientBy,
-    range,
-  });
+  const d = ready
+    ? await ready
+    : await pphDashboard({
+        access: ctx.access,
+        shops: ids.map((id) => ({ id, name: ctx.shops.find((s) => s.id === id)?.name ?? "" })),
+        brand: ctx.brandWide && ctx.currentShopId === null,
+        today,
+        now,
+        rankBy,
+        perClientBy,
+        range,
+      });
   if (!d) return null;
   const shop = d.scope === "brand" ? "all" : d.shopIds.join(",");
   const href = (pph: CardPeriod, ppc: CardPeriod) => `/admin?${query ? `${query}&` : ""}pph=${pph}&ppc=${ppc}`;

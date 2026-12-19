@@ -191,14 +191,16 @@ export async function syncClockBlocks(staffIds: readonly string[], around: { fro
  * "Not in yet" pass to those shops (the calendar and Today); the cron does every live shop.
  */
 export async function refreshClockBlocks(now = new Date(), shopIds?: readonly string[]): Promise<SyncResult> {
-  const open = await db
-    .selectDistinct({ staffId: timeBlocks.staffId })
-    .from(timeBlocks)
-    .where(and(eq(timeBlocks.clockOpen, true), isNull(timeBlocks.overriddenAt), lt(timeBlocks.endsAt, new Date(now.getTime() + CLOCK_ROLL_MS - 60_000)), shopIds ? inArray(timeBlocks.shopId, shopIds.length ? [...shopIds] : NONE) : undefined));
-  const live = await db
-    .select({ id: shops.id, timeClock: shops.timeClock })
-    .from(shops)
-    .where(and(ne(shops.status, "archived"), shopIds ? inArray(shops.id, shopIds.length ? [...shopIds] : NONE) : eq(shops.status, "live")));
+  const [open, live] = await Promise.all([
+    db
+      .selectDistinct({ staffId: timeBlocks.staffId })
+      .from(timeBlocks)
+      .where(and(eq(timeBlocks.clockOpen, true), isNull(timeBlocks.overriddenAt), lt(timeBlocks.endsAt, new Date(now.getTime() + CLOCK_ROLL_MS - 60_000)), shopIds ? inArray(timeBlocks.shopId, shopIds.length ? [...shopIds] : NONE) : undefined)),
+    db
+      .select({ id: shops.id, timeClock: shops.timeClock })
+      .from(shops)
+      .where(and(ne(shops.status, "archived"), shopIds ? inArray(shops.id, shopIds.length ? [...shopIds] : NONE) : eq(shops.status, "live"))),
+  ]);
   const notIn = live.filter((s) => shopClockSettings(s.timeClock).notInBlock).map((s) => s.id);
   const today = todayLocal(now);
   const started = notIn.length

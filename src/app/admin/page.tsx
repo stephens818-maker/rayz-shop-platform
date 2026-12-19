@@ -47,7 +47,7 @@ import {
   guardPage,
   reasonViewer,
 } from "@/server/auth/staff";
-import { viewerOf } from "@/server/today";
+import { todayAlerts, viewerOf } from "@/server/today";
 import { AlertStream } from "./today/alert-stream";
 import { badgeCounts, shownBadges } from "@/server/badges";
 import { noteBriefs, noteViewer } from "@/server/client-notes";
@@ -71,6 +71,7 @@ import { parseCardPeriod } from "@/domain/pph-card";
 import { priorPeriod, rangeHeading, rangeText } from "@/domain/report-range";
 import { payPeriodPicker } from "@/server/payroll/periods";
 import { DashboardPph, PphCardSkeleton } from "./pph-card";
+import { pphDashboard } from "@/server/pph-dashboard";
 import { ReportFilters, locationProps, reportQuery } from "./reports/filters";
 import { resolveLocations, resolveRange } from "./reports/scope";
 
@@ -101,6 +102,8 @@ export default async function Dashboard({
       />
     );
   const today = todayLocal();
+  // Alerts and the PPH card do not need the day's totals, so they start with them.
+  const alertsPromise = todayAlerts(viewerOf(ctx));
   const locs = await resolveLocations(ctx, { shop: sp.shop }).catch(() =>
     resolveLocations(ctx, {}),
   );
@@ -136,6 +139,16 @@ export default async function Dashboard({
   const lastWeek = { shopIds, ...priorDates, staffId: salesStaffId };
   const seesWalkins = can(ctx, "walkins.manage");
   const now = new Date();
+  const pphPromise = pphDashboard({
+    access: ctx.access,
+    shops: shopIds.map((id) => ({ id, name: ctx.shops.find((s) => s.id === id)?.name ?? "" })),
+    brand: ctx.brandWide && ctx.currentShopId === null,
+    today,
+    now,
+    rankBy: pphBy,
+    perClientBy: ppcBy,
+    range: cardRange,
+  });
   const apptWhere = and(
     inArray(appointments.shopId, shopIds),
     lt(appointments.startsAt, endOfLocalDay(today)),
@@ -424,7 +437,7 @@ export default async function Dashboard({
       {sp.denied && (
         <Notice tone="red">You don&apos;t have access to that page.</Notice>
       )}
-      <AlertStream viewer={viewerOf(ctx)} multiShop={shopIds.length > 1} />
+      <AlertStream viewer={viewerOf(ctx)} multiShop={shopIds.length > 1} alerts={alertsPromise} />
       {myDecisions.map((r) => (
         <Notice key={r.id} tone={r.status === "approved" ? "green" : "red"}>
           Your {r.reason.label.toLowerCase()} time off for {r.range} was{" "}
@@ -520,6 +533,7 @@ export default async function Dashboard({
           shopIds={shopIds}
           range={cardRange}
           query={rangeQuery}
+          ready={pphPromise}
         />
       </Suspense>
 
